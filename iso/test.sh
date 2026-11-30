@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Boot the built unified ISO in QEMU with UEFI firmware and wait for the live
-# system to reach multi-user mode on the serial console.
+# Boot the built unified ISO under UEFI firmware exactly as a USB stick would:
+# through systemd-boot, without passing a kernel or initrd on the QEMU command
+# line. Waits for the live system to reach multi-user on the serial console.
 #
 # Usage: test.sh
 #
-# Requires qemu-system-x86_64, edk2-ovmf and libarchive (bsdtar).
+# Requires qemu-system-x86_64 and edk2-ovmf.
 set -Eeuo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -30,7 +31,6 @@ usage() {
 
 command -v qemu-system-x86_64 >/dev/null ||
 	die "qemu-system-x86_64 not found; install qemu-full"
-command -v bsdtar >/dev/null || die "bsdtar not found; install libarchive"
 [[ -f $ISO ]] || die "ISO not found: $ISO"
 
 ovmf_code=""
@@ -63,7 +63,7 @@ trap cleanup EXIT
 
 # Wait for a marker in a log file, then stop QEMU. Returns non-zero on timeout.
 wait_for_boot() {
-	local pid=$1 log_file=$2 deadline=$((SECONDS + 240))
+	local pid=$1 log_file=$2 deadline=$((SECONDS + 300))
 
 	while ((SECONDS < deadline)); do
 		if ! kill -0 "$pid" 2>/dev/null; then
@@ -82,19 +82,13 @@ wait_for_boot() {
 	return 1
 }
 
-log "extracting the kernel from $ISO"
-bsdtar -xf "$ISO" -C "$workdir" \
-	arch/boot/x86_64/vmlinuz-linux \
-	arch/boot/x86_64/initramfs-linux.img ||
-	die "cannot extract the kernel from the ISO"
-
 vars="$workdir/OVMF_VARS.fd"
 cp -- "$ovmf_vars" "$vars"
 # QEMU appends to an existing serial file, so an old "reached multi-user"
 # line would match immediately. Start from an empty log.
 : >"$LOG_FILE"
 
-log "booting under UEFI, serial log: $LOG_FILE"
+log "booting $ISO through UEFI systemd-boot, serial log: $LOG_FILE"
 qemu-system-x86_64 \
 	-machine q35,accel=kvm:tcg \
 	-m 4096 -smp 2 \
@@ -106,9 +100,6 @@ qemu-system-x86_64 \
 	-monitor none \
 	-serial "file:$LOG_FILE" \
 	-no-reboot \
-	-kernel "$workdir/arch/boot/x86_64/vmlinuz-linux" \
-	-initrd "$workdir/arch/boot/x86_64/initramfs-linux.img" \
-	-append "archisobasedir=arch archisodevice=/dev/sr0 console=ttyS0,115200 cow_spacesize=2G" \
 	>/dev/null 2>&1 &
 pid=$!
 
