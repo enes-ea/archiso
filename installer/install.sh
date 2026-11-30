@@ -302,7 +302,7 @@ wifi_items() {
 	nmcli -m multiline -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null |
 		awk '
 			function emit() {
-				if (ssid != "") printf "%s\t%s%%  %s\n", ssid, sig, sec
+				if (ssid != "") printf "%s\t%s  %s%%  %s\n", ssid, ssid, sig, sec
 			}
 			/^SSID:[[:space:]]*/ {
 				emit(); ssid = $0; sub(/^SSID:[[:space:]]*/, "", ssid)
