@@ -163,7 +163,7 @@ ui_fmt_rate() {
 # Read complete new lines appended to UI_LOG into the progress counters.
 # shellcheck disable=SC2034 # nameref targets are written here and read by the caller
 ui_progress_read() {
-	local -n p_total=$1 p_installed=$2 p_detail=$3 p_last=$4 p_offset=$5
+	local -n p_total=$1 p_installed=$2 p_downloaded=$3 p_detail=$4 p_last=$5 p_offset=$6
 	local LC_ALL=C
 	local size chunk complete partial line consumed
 
@@ -190,13 +190,16 @@ ui_progress_read() {
 		elif [[ $line =~ ^installing\ (.+)\.\.\.$ ]]; then
 			p_installed=$((p_installed + 1))
 			p_detail=${BASH_REMATCH[1]}
+		elif [[ $line =~ ^[[:space:]]*([^[:space:]]+)[[:space:]]+downloading\.\.\.$ ]]; then
+			p_downloaded=$((p_downloaded + 1))
+			p_detail=${BASH_REMATCH[1]}
 		fi
 	done <<<"$complete"
 }
 
 ui_progress_line() {
-	local title=$1 total=$2 installed=$3 detail=$4 last=$5 speed=$6 frame=$7 cols=$8
-	local width pct filled fill empty line rate avail maxline
+	local title=$1 total=$2 installed=$3 downloaded=$4 detail=$5 last=$6 speed=$7 frame=$8 cols=$9
+	local width pct filled fill empty line rate avail maxline count verb
 
 	((cols < 40)) && cols=40
 	if ((cols >= 100)); then
@@ -208,14 +211,24 @@ ui_progress_line() {
 	fi
 
 	if ((total > 0)); then
-		((installed > total)) && installed=$total
-		pct=$((installed * 100 / total))
-		filled=$((installed * width / total))
+		if ((installed > 0)); then
+			count=$installed
+			verb=installing
+		elif ((downloaded > 0)); then
+			count=$downloaded
+			verb=downloading
+		else
+			count=0
+			verb=preparing
+		fi
+		((count > total)) && count=$total
+		pct=$((count * 100 / total))
+		filled=$((count * width / total))
 		((filled > width)) && filled=$width
 		fill=$(printf '%*s' "$filled" '' | tr ' ' '#')
 		empty=$(printf '%*s' "$((width - filled))" '' | tr ' ' '-')
-		line=$(printf '[%s] %3d%% %d/%d %s' \
-			"$fill$empty" "$pct" "$installed" "$total" "$detail")
+		line=$(printf '[%s] %3d%% %d/%d %s %s' \
+			"$fill$empty" "$pct" "$count" "$total" "$verb" "$detail")
 	else
 		line=$(printf '%s %s' "$frame" "$last")
 	fi
@@ -241,7 +254,7 @@ ui_run_progress() {
 	local title=$1
 	shift
 	local -a cmd=("$@")
-	local rc=0 total=0 installed=0 detail='' last='' offset=0
+	local rc=0 total=0 installed=0 downloaded=0 detail='' last='' offset=0
 	local start_rx start_s now elapsed speed=0 i=0 cols
 
 	if [[ $TUI_ENABLED -ne 1 ]]; then
@@ -264,24 +277,24 @@ ui_run_progress() {
 	"${cmd[@]}" >>"$UI_LOG" 2>&1 &
 	local pid=$!
 	while kill -0 "$pid" 2>/dev/null; do
-		ui_progress_read total installed detail last offset
+		ui_progress_read total installed downloaded detail last offset
 		now=$(ui_net_rx)
 		elapsed=$((SECONDS - start_s))
 		((elapsed < 1)) && elapsed=1
 		speed=$(((now - start_rx) / elapsed))
-		ui_progress_line "$title" "$total" "$installed" "$detail" "$last" "$speed" \
+		ui_progress_line "$title" "$total" "$installed" "$downloaded" "$detail" "$last" "$speed" \
 			"${UI_SPINNER_FRAMES[i % 4]}" "$cols" >&2
 		i=$((i + 1))
 		sleep 0.3
 	done
 	wait "$pid" || rc=$?
 
-	ui_progress_read total installed detail last offset
+	ui_progress_read total installed downloaded detail last offset
 	now=$(ui_net_rx)
 	elapsed=$((SECONDS - start_s))
 	((elapsed < 1)) && elapsed=1
 	speed=$(((now - start_rx) / elapsed))
-	ui_progress_line "$title" "$total" "$installed" "$detail" "$last" "$speed" \
+	ui_progress_line "$title" "$total" "$installed" "$downloaded" "$detail" "$last" "$speed" \
 		"${UI_SPINNER_FRAMES[i % 4]}" "$cols" >&2
 	printf '\r\033[2K' >&2
 	if ((rc != 0)); then
