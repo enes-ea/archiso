@@ -575,8 +575,11 @@ main() {
 	ui_run_progress "installing AUR packages" \
 		install_aur_packages "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" "$TARGET_USER" ||
 		die "AUR package installation failed"
-	ui_step "installing dotfiles and browser defaults"
+	ui_step "installing dotfiles, browser defaults and bootstrap"
 	install_dotfiles "$MOUNTPOINT" "$REPO_ROOT" "$TARGET_USER"
+	ui_run_progress "bootstrapping dotfiles" \
+		install_dotfile_bootstrap "$MOUNTPOINT" "$TARGET_USER" ||
+		warn "dot-bootstrap failed; run ~/.files/bin/dot-bootstrap after first boot"
 	disable_installer_sudo "$MOUNTPOINT"
 	configure_browser_defaults "$MOUNTPOINT" "$TARGET_USER"
 	ui_step "enabling services"

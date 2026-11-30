@@ -84,8 +84,21 @@ install_dotfiles() {
 	# shellcheck disable=SC2016
 	run arch-chroot "$mountpoint" runuser -u "$user" -- \
 		env HOME="/home/$user" bash -c 'cd "$HOME/.files" && ./bin/dot'
+}
 
-	# Fisher plugins are vendored in the dotfiles (functions, conf.d,
-	# completions, themes), so there is nothing to install here. Update them
-	# by pulling .files instead of running "fisher update" over the tree.
+# Fisher plugins, mpv uosc/thumbfast and yazi packages are not tracked in the
+# dotfiles repo; dot-bootstrap fetches them from their upstreams.
+install_dotfile_bootstrap() {
+	local mountpoint=$1 user=$2
+
+	if [[ $DRY_RUN -eq 1 ]]; then
+		printf '[dry-run] run dot-bootstrap for %s\n' "$user"
+		return 0
+	fi
+
+	log "running dot-bootstrap for $user"
+	# shellcheck disable=SC2016
+	run arch-chroot "$mountpoint" runuser -u "$user" -- \
+		env HOME="/home/$user" DOTFILES_DIR="/home/$user/.files" \
+		bash -c 'cd "$HOME/.files" && ./bin/dot-bootstrap'
 }
