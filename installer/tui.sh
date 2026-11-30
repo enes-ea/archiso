@@ -127,17 +127,10 @@ TOTAL_STEPS=${TOTAL_STEPS:-15}
 STEP=0
 ui_step() {
 	local label=$1
-	local width=24 filled pct fill empty
 
 	STEP=$((STEP + 1))
-	filled=$((STEP * width / TOTAL_STEPS))
-	((filled > width)) && filled=$width
-	pct=$((STEP * 100 / TOTAL_STEPS))
-	fill=$(printf '%*s' "$filled" '' | tr ' ' '#')
-	empty=$(printf '%*s' "$((width - filled))" '' | tr ' ' '-')
-
 	if tui_available; then
-		printf '\n  [%s] %3d%%  %s\n' "$fill$empty" "$pct" "$label" >&2
+		printf '\n  [%d/%d] %s\n' "$STEP" "$TOTAL_STEPS" "$label" >&2
 	else
 		log "[$STEP/$TOTAL_STEPS] $label"
 	fi
@@ -150,8 +143,14 @@ ui_net_rx() {
 
 ui_fmt_rate() {
 	local bytes=$1
-	printf '%d.%d MiB/s' "$((bytes / 1048576))" \
-		"$(((bytes % 1048576) * 10 / 1048576))"
+	if ((bytes >= 1048576)); then
+		printf '%d.%dM/s' "$((bytes / 1048576))" \
+			"$(((bytes % 1048576) * 10 / 1048576))"
+	elif ((bytes >= 1024)); then
+		printf '%dK/s' "$((bytes / 1024))"
+	else
+		printf '%dB/s' "$bytes"
+	fi
 }
 
 # Read complete new lines appended to UI_LOG into the progress counters.
@@ -189,8 +188,17 @@ ui_progress_read() {
 }
 
 ui_progress_line() {
-	local title=$1 total=$2 installed=$3 detail=$4 last=$5 speed=$6 frame=$7
-	local width=26 pct filled fill empty
+	local title=$1 total=$2 installed=$3 detail=$4 last=$5 speed=$6 frame=$7 cols=$8
+	local width pct filled fill empty line rate avail maxline
+
+	((cols < 40)) && cols=40
+	if ((cols >= 100)); then
+		width=20
+	elif ((cols >= 80)); then
+		width=16
+	else
+		width=10
+	fi
 
 	if ((total > 0)); then
 		((installed > total)) && installed=$total
@@ -199,12 +207,19 @@ ui_progress_line() {
 		((filled > width)) && filled=$width
 		fill=$(printf '%*s' "$filled" '' | tr ' ' '#')
 		empty=$(printf '%*s' "$((width - filled))" '' | tr ' ' '-')
-		printf '\r\033[2K  [%s] %3d%%  %s (%d/%d) %s' \
-			"$fill$empty" "$pct" "$title" "$installed" "$total" "${detail:0:32}"
+		line=$(printf '[%s] %3d%% %d/%d %s' \
+			"$fill$empty" "$pct" "$installed" "$total" "$detail")
 	else
-		printf '\r\033[2K  %s %s' "$frame" "${last:0:100}"
+		line=$(printf '%s %s' "$frame" "$last")
 	fi
-	((speed > 0)) && printf '  <- %s' "$(ui_fmt_rate "$speed")"
+
+	rate=''
+	((speed > 0)) && rate=" $(ui_fmt_rate "$speed")"
+	avail=$((cols - 1))
+	maxline=$((avail - ${#rate}))
+	((maxline < 10)) && maxline=10
+	line=${line:0:maxline}
+	printf '\r\033[2K%s%s' "$line" "$rate"
 }
 
 # ui_run_progress <title> <command...>
@@ -220,7 +235,7 @@ ui_run_progress() {
 	shift
 	local -a cmd=("$@")
 	local rc=0 total=0 installed=0 detail='' last='' offset=0
-	local start_rx start_s now elapsed speed=0 i=0
+	local start_rx start_s now elapsed speed=0 i=0 cols
 
 	if [[ $TUI_ENABLED -ne 1 ]]; then
 		log "$title"
@@ -232,7 +247,8 @@ ui_run_progress() {
 		return "$rc"
 	fi
 
-	log "$title"
+	cols=$(tput cols 2>/dev/null || printf '80')
+	[[ $cols =~ ^[0-9]+$ ]] || cols=80
 	printf '\n' >&2
 	offset=$(stat -c %s "$UI_LOG" 2>/dev/null || printf '0')
 	start_rx=$(ui_net_rx)
@@ -247,7 +263,7 @@ ui_run_progress() {
 		((elapsed < 1)) && elapsed=1
 		speed=$(((now - start_rx) / elapsed))
 		ui_progress_line "$title" "$total" "$installed" "$detail" "$last" "$speed" \
-			"${UI_SPINNER_FRAMES[i % 4]}" >&2
+			"${UI_SPINNER_FRAMES[i % 4]}" "$cols" >&2
 		i=$((i + 1))
 		sleep 0.3
 	done
@@ -259,7 +275,7 @@ ui_run_progress() {
 	((elapsed < 1)) && elapsed=1
 	speed=$(((now - start_rx) / elapsed))
 	ui_progress_line "$title" "$total" "$installed" "$detail" "$last" "$speed" \
-		"${UI_SPINNER_FRAMES[i % 4]}" >&2
+		"${UI_SPINNER_FRAMES[i % 4]}" "$cols" >&2
 	printf '\r\033[2K' >&2
 	if ((rc != 0)); then
 		printf '  [failed] %s\n\n' "$title" >&2

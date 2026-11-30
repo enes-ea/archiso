@@ -614,6 +614,9 @@ main() {
 	run umount -R "$MOUNTPOINT"
 
 	ui_step "installation finished for $PROFILE"
+	if [[ $DRY_RUN -eq 0 ]]; then
+		touch /run/installer-finished
+	fi
 	log "installation finished for profile $PROFILE"
 	log "remove the installation media and reboot"
 	if tui_available; then
