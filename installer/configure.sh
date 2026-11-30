@@ -150,14 +150,17 @@ create_user() {
 		log "configuring root account"
 	else
 		log "creating user $user"
-		run arch-chroot "$mountpoint" useradd --create-home \
+		# Use the live shadow tools against the target root instead of
+		# arch-chroot, so a missing /usr/bin/useradd in the target cannot
+		# produce a bare chroot error.
+		run useradd --root "$mountpoint" --create-home \
 			--groups "$groups" --shell "$shell" "$user"
 	fi
 
 	if [[ $DRY_RUN -eq 1 ]]; then
 		printf '[dry-run] set password for %s\n' "$user"
 	else
-		printf '%s:%s\n' "$user" "$password" | arch-chroot "$mountpoint" chpasswd
+		printf '%s:%s\n' "$user" "$password" | chpasswd --root "$mountpoint"
 	fi
 }
 
@@ -197,7 +200,7 @@ create_users() {
 		create_user "$mountpoint" "$user" "${groups:-wheel}" "${shell:-/bin/bash}"
 		if [[ $user != root && ${FORCE_PASSWORD_CHANGE:-0} -eq 1 ]]; then
 			log "expiring password for $user"
-			run arch-chroot "$mountpoint" chage -d 0 "$user"
+			run chage --root "$mountpoint" -d 0 "$user"
 		fi
 	done < <(awk '!/^[[:space:]]*#/ && NF' "$manifest")
 
