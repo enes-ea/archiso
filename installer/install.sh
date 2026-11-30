@@ -581,6 +581,9 @@ main() {
 	configure_browser_defaults "$MOUNTPOINT" "$TARGET_USER"
 	ui_step "enabling services"
 	enable_services "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT"
+	# Keep the command for manual use, but do not re-rank mirrors in the
+	# background on the 1st/11th/21st.
+	run arch-chroot "$MOUNTPOINT" systemctl mask cachyos-rate-mirrors.timer
 	ui_step "building the unified kernel image"
 	ui_spin "building the unified kernel image" build_uki "$MOUNTPOINT" ||
 		die "unified kernel image build failed"
