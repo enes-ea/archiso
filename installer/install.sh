@@ -302,16 +302,41 @@ wifi_items() {
 		awk -F'\t' '!seen[$1]++'
 }
 
+wifi_scan() {
+	local i
+
+	nmcli radio wifi on 2>/dev/null || true
+	nmcli device wifi rescan 2>/dev/null || true
+	for i in {1..15}; do
+		if nmcli -t -f SSID device wifi list 2>/dev/null |
+			grep -q '[^[:space:]]'; then
+			return 0
+		fi
+		sleep 1
+	done
+	return 1
+}
+
 connect_wifi() {
 	local -a items=()
 	local -a args
 	local ssid password i hidden=0
 
+	wifi_scan || warn "no Wi-Fi networks found yet; starting anyway"
 	mapfile -t items < <(wifi_items)
 	items+=($'__manual__\tEnter a hidden SSID manually')
+	items+=($'__nmtui__\tOpen NetworkManager TUI (nmtui)')
 	[[ ${#items[@]} -gt 0 ]] || return 1
 
 	ssid=$(ui_menu "Select a Wi-Fi network" "" "${items[@]}") || return 1
+	if [[ $ssid == __nmtui__ ]]; then
+		if command -v nmtui-connect >/dev/null 2>&1; then
+			nmtui-connect
+		else
+			nmtui
+		fi
+		return 1
+	fi
 	if [[ $ssid == __manual__ ]]; then
 		ssid=$(ui_input "Wi-Fi SSID:" "") || return 1
 		hidden=1
@@ -337,6 +362,8 @@ connect_wifi() {
 # Network is required before partitioning: otherwise the disk is wiped and
 # pacstrap has nothing to install from.
 ensure_network() {
+	local i
+
 	if check_network; then
 		return 0
 	fi
@@ -350,6 +377,11 @@ ensure_network() {
 		die "internet connection required"
 	fi
 
+	systemctl start NetworkManager 2>/dev/null || true
+	for i in {1..10}; do
+		nmcli general status >/dev/null 2>&1 && break
+		sleep 1
+	done
 	rfkill unblock wifi 2>/dev/null || true
 	nmcli radio wifi on 2>/dev/null || true
 	while ! check_network; do
