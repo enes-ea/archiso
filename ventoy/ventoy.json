@@ -1,0 +1,15 @@
+{
+  "control": [
+    { "VTOY_DEFAULT_MENU_MODE": "0" },
+    { "VTOY_MENU_TIMEOUT": "10" },
+    { "VTOY_DEFAULT_SEARCH_ROOT": "/isos" },
+    { "VTOY_DEFAULT_IMAGE": "/isos/arch-unified.iso" },
+    { "VTOY_FILT_DOT_UNDERSCORE_FILE": "1" }
+  ],
+  "menu_alias": [
+    {
+      "image": "/isos/arch-unified.iso",
+      "alias": "Arch/CachyOS Installer (unified)"
+    }
+  ]
+}
