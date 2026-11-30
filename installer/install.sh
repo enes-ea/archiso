@@ -547,7 +547,7 @@ main() {
 	run mount --mkdir "$esp" "$MOUNTPOINT/boot"
 
 	ui_step "installing repository packages"
-	ui_spin "installing repository packages" \
+	ui_run_progress "installing repository packages" \
 		install_repository_packages "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" ||
 		die "package installation failed"
 	ui_step "applying system configuration"
@@ -568,11 +568,11 @@ main() {
 		configure_rust_toolchains "$MOUNTPOINT" "$TARGET_USER" ||
 		die "Rust toolchain installation failed"
 	ui_step "building local packages from packages/"
-	ui_spin "building local packages from packages/" \
+	ui_run_progress "building local packages from packages/" \
 		install_local_packages "$MOUNTPOINT" "$REPO_ROOT" "$TARGET_USER" ||
 		die "local package build failed"
 	ui_step "installing AUR packages"
-	ui_spin "installing AUR packages" \
+	ui_run_progress "installing AUR packages" \
 		install_aur_packages "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" "$TARGET_USER" ||
 		die "AUR package installation failed"
 	ui_step "installing dotfiles and browser defaults"

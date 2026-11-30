@@ -24,6 +24,10 @@ tui_init() {
 	read -r rows cols < <(stty size 2>/dev/null) || true
 	[[ ${rows:-0} -ge 10 && ${cols:-0} -ge 40 ]] || return 0
 
+	# Needed so the progress parser's while-loop can update its counters in
+	# the current shell instead of a subshell.
+	shopt -s lastpipe
+
 	TUI_ENABLED=1
 	# 16-color palette and ASCII borders: readable on the linux console,
 	# over serial and through SSH. No Nerd Font glyphs.
@@ -139,12 +143,68 @@ ui_step() {
 	fi
 }
 
-# ui_spin <title> <command...>
+# ui_run_progress <title> <command...>
 #
-# Runs the command in the background with its output captured in UI_LOG and
-# shows an ASCII spinner. Prints the tail of the log and returns the command's
-# exit code on failure. Shell functions are supported because this stays in the
-# current shell.
+# Streams the command output through a parser. pacman's "Packages (N)" header
+# and "installing <pkg>..." lines drive a real percentage bar; other output
+# shows the latest line. The full transcript still goes to UI_LOG. Only use it
+# for steps that do not return values through shell variables: the command runs
+# in a pipeline.
+ui_run_progress() {
+	local title=$1
+	shift
+	local -a cmd=("$@")
+	local rc=0 width=26 total=0 done=0 detail='' pct filled fill empty i=0
+
+	if [[ $TUI_ENABLED -ne 1 ]]; then
+		log "$title"
+		if "${cmd[@]}" 2>&1 | tee -a "$UI_LOG" >&2; then
+			rc=0
+		else
+			rc=$?
+		fi
+		return "$rc"
+	fi
+
+	log "$title"
+	printf '\n' >&2
+	if "${cmd[@]}" 2>&1 | tee -a "$UI_LOG" | tr '\r' '\n' |
+		while IFS= read -r line; do
+			if [[ $line =~ Package[s]?\ \(([0-9]+)\) ]]; then
+				total=${BASH_REMATCH[1]}
+			elif [[ $line =~ ^installing\ (.+)\.\.\.$ ]]; then
+				done=$((done + 1))
+				detail=${BASH_REMATCH[1]}
+			fi
+
+			if ((total > 0)); then
+				((done > total)) && done=$total
+				pct=$((done * 100 / total))
+				filled=$((done * width / total))
+				((filled > width)) && filled=$width
+				fill=$(printf '%*s' "$filled" '' | tr ' ' '#')
+				empty=$(printf '%*s' "$((width - filled))" '' | tr ' ' '-')
+				printf '\r\033[2K  [%s] %3d%%  %s (%d/%d) %s' \
+					"$fill$empty" "$pct" "$title" "$done" "$total" "${detail:-}"
+			else
+				printf '\r\033[2K  %s %s' \
+					"${UI_SPINNER_FRAMES[i % 4]}" "${line:0:100}"
+				i=$((i + 1))
+			fi
+		done; then
+		rc=0
+	else
+		rc=$?
+	fi
+	printf '\r\033[2K' >&2
+	if ((rc != 0)); then
+		printf '  [failed] %s\n\n' "$title" >&2
+		tail -n 30 "$UI_LOG" >&2 || true
+	else
+		printf '  [ok] %s\n' "$title" >&2
+	fi
+	return "$rc"
+}
 ui_spin() {
 	local title=$1
 	shift
