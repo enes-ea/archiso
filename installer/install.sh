@@ -476,9 +476,9 @@ archive_device_items() {
 			[.blockdevices[] | walk] as $all
 			| ($all | map(select(.type == "disk") | {key: .name, value: (.model // "")}) | from_entries) as $models
 			| $all[]
-			| select(.type == "part" or .type == "disk")
-			| select(.fstype != null and .fstype != "")
-			| select(.fstype | test("^(vfat|exfat|ntfs|ntfs3|ext[234])$"))
+			| select(.type == "part" or .type == "disk" or .type == "dm")
+			| select(.type == "dm" or (.fstype != null and .fstype != ""))
+			| select(.type == "dm" or (.fstype | test("^(vfat|exfat|ntfs|ntfs3|ext[234])$")))
 			| [.name, .size, .fstype, (.label // ""), (.mountpoint // ""),
 			   ((.pkname // .name) as $parent | $models[$parent] // "")] | @tsv'
 }
@@ -521,11 +521,15 @@ pick_archive_from_devices() {
 		mountpoint=$existing
 	else
 		mountpoint=$(mktemp -d /run/archiso-secrets.XXXXXX)
-		if ! mount -o ro "$dev" "$mountpoint" 2>/dev/null; then
+		local err
+		err=$(mktemp)
+		if ! mount -o ro "$dev" "$mountpoint" 2>"$err"; then
+			warn "cannot mount $dev read-only: $(tr '\n' ' ' <"$err")"
+			rm -f -- "$err"
 			rmdir -- "$mountpoint" 2>/dev/null || true
-			warn "cannot mount $dev read-only"
 			return 1
 		fi
+		rm -f -- "$err"
 		ARCHIVE_MOUNT=$mountpoint
 	fi
 
