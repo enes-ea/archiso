@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Boot a built ISO in QEMU with UEFI firmware and wait for the live system to
-# reach multi-user mode on the serial console.
+# Boot the built unified ISO in QEMU with UEFI firmware and wait for the live
+# system to reach multi-user mode on the serial console.
 #
-# Usage: test.sh desktop|laptop|all
+# Usage: test.sh
 #
 # Requires qemu-system-x86_64, edk2-ovmf and libarchive (bsdtar).
 set -Eeuo pipefail
@@ -12,6 +12,8 @@ readonly SCRIPT_DIR
 REPO_ROOT=$(dirname -- "$SCRIPT_DIR")
 readonly REPO_ROOT
 readonly OUT_DIR="$REPO_ROOT/output"
+readonly ISO="$OUT_DIR/arch-unified.iso"
+readonly LOG_FILE="$OUT_DIR/test-unified.log"
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 die() {
@@ -20,21 +22,16 @@ die() {
 }
 
 usage() {
-	printf 'Usage: %s desktop|laptop|all\n' "${0##*/}" >&2
+	printf 'Usage: %s\n' "${0##*/}" >&2
 	exit 64
 }
 
-[[ $# -eq 1 ]] || usage
-target=$1
-case $target in
-desktop | laptop) profiles=("$target") ;;
-all) profiles=(desktop laptop) ;;
-*) usage ;;
-esac
+[[ $# -eq 0 ]] || usage
 
 command -v qemu-system-x86_64 >/dev/null ||
 	die "qemu-system-x86_64 not found; install qemu-full"
 command -v bsdtar >/dev/null || die "bsdtar not found; install libarchive"
+[[ -f $ISO ]] || die "ISO not found: $ISO"
 
 ovmf_code=""
 for candidate in \
@@ -85,49 +82,38 @@ wait_for_boot() {
 	return 1
 }
 
-failed=0
-for profile in "${profiles[@]}"; do
-	iso="$OUT_DIR/arch-$profile.iso"
-	[[ -f $iso ]] || die "ISO not found: $iso"
+log "extracting the kernel from $ISO"
+bsdtar -xf "$ISO" -C "$workdir" \
+	arch/boot/x86_64/vmlinuz-linux \
+	arch/boot/x86_64/initramfs-linux.img ||
+	die "cannot extract the kernel from the ISO"
 
-	log "$profile: extracting the kernel from $iso"
-	bsdtar -xf "$iso" -C "$workdir" \
-		arch/boot/x86_64/vmlinuz-linux \
-		arch/boot/x86_64/initramfs-linux.img ||
-		die "$profile: cannot extract the kernel from the ISO"
+vars="$workdir/OVMF_VARS.fd"
+cp -- "$ovmf_vars" "$vars"
+# QEMU appends to an existing serial file, so an old "reached multi-user"
+# line would match immediately. Start from an empty log.
+: >"$LOG_FILE"
 
-	vars="$workdir/OVMF_VARS-$profile.fd"
-	cp -- "$ovmf_vars" "$vars"
-	log_file="$OUT_DIR/test-$profile.log"
-	# QEMU appends to an existing serial file, so an old "reached multi-user"
-	# line would match immediately. Start from an empty log.
-	: >"$log_file"
+log "booting under UEFI, serial log: $LOG_FILE"
+qemu-system-x86_64 \
+	-machine q35,accel=kvm:tcg \
+	-m 4096 -smp 2 \
+	-drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" \
+	-drive "if=pflash,format=raw,file=$vars" \
+	-cdrom "$ISO" \
+	-boot d \
+	-display none \
+	-monitor none \
+	-serial "file:$LOG_FILE" \
+	-no-reboot \
+	-kernel "$workdir/arch/boot/x86_64/vmlinuz-linux" \
+	-initrd "$workdir/arch/boot/x86_64/initramfs-linux.img" \
+	-append "archisobasedir=arch archisodevice=/dev/sr0 console=ttyS0,115200 cow_spacesize=2G" \
+	>/dev/null 2>&1 &
+pid=$!
 
-	log "$profile: booting under UEFI, serial log: $log_file"
-	qemu-system-x86_64 \
-		-machine q35,accel=kvm:tcg \
-		-m 4096 -smp 2 \
-		-drive "if=pflash,format=raw,readonly=on,file=$ovmf_code" \
-		-drive "if=pflash,format=raw,file=$vars" \
-		-cdrom "$iso" \
-		-boot d \
-		-display none \
-		-monitor none \
-		-serial "file:$log_file" \
-		-no-reboot \
-		-kernel "$workdir/arch/boot/x86_64/vmlinuz-linux" \
-		-initrd "$workdir/arch/boot/x86_64/initramfs-linux.img" \
-		-append "archisobasedir=arch archisodevice=/dev/sr0 console=ttyS0,115200 cow_spacesize=2G" \
-		>/dev/null 2>&1 &
-	pid=$!
-
-	if wait_for_boot "$pid" "$log_file"; then
-		log "$profile: reached multi-user"
-	else
-		log "$profile: failed to boot, see $log_file"
-		failed=1
-	fi
-done
-
-((failed == 0)) || die "one or more ISOs failed the boot test"
-log "all requested ISOs booted"
+if wait_for_boot "$pid" "$LOG_FILE"; then
+	log "reached multi-user"
+else
+	die "failed to boot, see $LOG_FILE"
+fi

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build one or both installation ISOs with archiso.
+# Build the unified installation ISO with archiso.
 #
-# Usage: build.sh desktop|laptop|all
+# Usage: build.sh
 #
 # Requires root, mkarchiso, rsync, and a populated pacman keyring.
 set -Eeuo pipefail
@@ -10,6 +10,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 readonly SCRIPT_DIR
 REPO_ROOT=$(dirname -- "$SCRIPT_DIR")
 readonly REPO_ROOT
+readonly PROFILE_DIR="$SCRIPT_DIR/profile"
 readonly WORK_DIR="$SCRIPT_DIR/work"
 readonly OUT_DIR="$REPO_ROOT/output"
 
@@ -20,7 +21,7 @@ die() {
 }
 
 usage() {
-	printf 'Usage: %s desktop|laptop|all\n' "${0##*/}" >&2
+	printf 'Usage: %s\n' "${0##*/}" >&2
 	exit 64
 }
 
@@ -39,25 +40,26 @@ remove_tree() {
 	rm -rf -- "$target"
 }
 
-build_profile() {
-	local profile=$1
-	local stage="$WORK_DIR/stage-$profile"
-	local work="$WORK_DIR/$profile"
+build_iso() {
+	local stage="$WORK_DIR/stage-unified"
+	local work="$WORK_DIR/unified"
 
-	log "staging profile $profile"
+	log "staging profile"
 	remove_tree "$stage"
 	remove_tree "$work"
 	install -d -- "$stage" "$work" "$OUT_DIR"
 
-	cp -a "$SCRIPT_DIR/common/." "$stage/"
-	cp -a "$SCRIPT_DIR/$profile/." "$stage/"
+	cp -a "$PROFILE_DIR/." "$stage/"
 
 	install -d -- "$stage/airootfs/opt/archiso"
+	# Bare fork checkouts from packages/update-forks.sh are build scratch, not
+	# ISO content. The PKGBUILDs fetch their sources from GitHub directly.
 	rsync -a \
 		--exclude '.git' \
 		--exclude 'output' \
 		--exclude 'iso' \
 		--exclude 'common/dotfiles/.git' \
+		--exclude 'packages/*/*-git/' \
 		"$REPO_ROOT/" "$stage/airootfs/opt/archiso/"
 
 	# Record the dotfiles commit so the installed target can check out exactly
@@ -70,7 +72,7 @@ build_profile() {
 	pacman-key --gpgdir "$stage/airootfs/etc/pacman.d/gnupg" --init
 	pacman-key --gpgdir "$stage/airootfs/etc/pacman.d/gnupg" --populate archlinux cachyos
 
-	log "building $profile ISO"
+	log "building the ISO"
 	mkarchiso -v -w "$work" -o "$OUT_DIR" "$stage"
 
 	local iso_name
@@ -90,16 +92,9 @@ build_profile() {
 	log "done: $iso"
 }
 
-[[ $# -eq 1 ]] || usage
+[[ $# -eq 0 ]] || usage
 [[ $EUID -eq 0 ]] || die "mkarchiso must run as root"
 command -v mkarchiso >/dev/null 2>&1 || die "mkarchiso not found: install the archiso package"
 command -v rsync >/dev/null 2>&1 || die "rsync not found"
 
-case $1 in
-desktop | laptop) build_profile "$1" ;;
-all)
-	build_profile desktop
-	build_profile laptop
-	;;
-*) usage ;;
-esac
+build_iso

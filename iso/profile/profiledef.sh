@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
-iso_name="arch-laptop"
-iso_label="ARCH_LAPTOP"
+iso_name="arch-unified"
+iso_label="ARCH_UNIFIED"
 iso_publisher="enes-ea <https://github.com/enes-ea/archiso>"
-iso_application="Arch/CachyOS Installer - laptop"
+iso_application="Arch/CachyOS Installer"
 iso_version="$(date +%Y.%m.%d)"
 install_dir="arch"
 buildmodes=('iso')
@@ -16,7 +16,9 @@ file_permissions=(
   ["/etc/shadow"]="0:0:400"
   ["/etc/gshadow"]="0:0:400"
   ["/root"]="0:0:750"
+  ["/root/.bash_profile"]="0:0:644"
   ["/root/customize_airootfs.sh"]="0:0:755"
+  ["/usr/local/bin/live-root-password"]="0:0:755"
   ["/opt/archiso"]="0:0:755"
   ["/opt/archiso/common/dotfiles/bin"]="0:0:755"
   ["/opt/archiso/common/dotfiles/bin/dot"]="0:0:755"

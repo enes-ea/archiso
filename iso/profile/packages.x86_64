@@ -21,6 +21,8 @@ efibootmgr
 squashfs-tools
 mtools
 edk2-shell
+smartmontools
+exfatprogs
 
 # Networking
 networkmanager
@@ -33,7 +35,12 @@ cachyos-keyring
 cachyos-mirrorlist
 cachyos-v3-mirrorlist
 cachyos-v4-mirrorlist
+# Ranks the Arch and CachyOS mirror lists during the install.
 cachyos-rate-mirrors
+
+# Installer UI
+fzf
+gum
 
 # Utilities used by the installer and for recovery
 bash
