@@ -575,10 +575,10 @@ main() {
 	ui_spin "installing AUR packages" \
 		install_aur_packages "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" "$TARGET_USER" ||
 		die "AUR package installation failed"
-	ui_step "installing dotfiles and the Firefox profile"
+	ui_step "installing dotfiles and browser defaults"
 	install_dotfiles "$MOUNTPOINT" "$REPO_ROOT" "$TARGET_USER"
 	disable_installer_sudo "$MOUNTPOINT"
-	configure_firefox "$MOUNTPOINT" "$TARGET_USER"
+	configure_browser_defaults "$MOUNTPOINT" "$TARGET_USER"
 	ui_step "enabling services"
 	enable_services "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT"
 	ui_step "building the unified kernel image"

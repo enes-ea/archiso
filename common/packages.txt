@@ -122,7 +122,7 @@ gopass
 keychain
 
 # Browsers and music
-firefox
+helium-browser-bin
 
 # Printing
 

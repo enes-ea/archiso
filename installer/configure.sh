@@ -279,35 +279,26 @@ configure_rust_toolchains() {
 		--profile minimal --no-self-update
 }
 
-# Create a Firefox profile owned by the target user and point its user.js at
-# the dotfiles copy. The profile directory name is random, so ask Firefox to
-# create it and then locate the result. Keep this after install_dotfiles.
-configure_firefox() {
+# Point the web handlers at Helium for the target user. The system-wide
+# /etc/xdg/mimeapps.list covers the same defaults; this also updates the
+# user's mimeapps.list through xdg-utils.
+configure_browser_defaults() {
 	local mountpoint=$1 user=$2
-
 	local home="/home/$user"
-	local link="$home/.files/firefox/user.js"
 
 	if [[ $DRY_RUN -eq 1 ]]; then
-		printf '[dry-run] create the Firefox profile for %s and link %s\n' \
-			"$user" "$link"
+		printf '[dry-run] set Helium as the default browser for %s\n' "$user"
 		return 0
 	fi
 
-	[[ -f "$mountpoint$link" ]] || die "dotfiles user.js is missing: $link"
-
-	log "creating the Firefox profile for $user"
+	log "setting Helium as the default browser for $user"
 	run arch-chroot "$mountpoint" runuser -u "$user" -- \
-		env HOME="$home" firefox --headless --createprofile arch
-
-	local ini base profile
-	ini=$(find "$mountpoint$home" -maxdepth 5 -name profiles.ini -print -quit)
-	[[ -n $ini ]] || die "firefox did not write profiles.ini for $user"
-	base=$(dirname "$ini")
-	profile=$(find "$base" -maxdepth 1 -type d -name '*.arch' -print -quit)
-	[[ -n $profile ]] || die "firefox profile directory not found in $base"
-
-	run ln -sfn "$link" "$profile/user.js"
+		env HOME="$home" xdg-mime default helium.desktop \
+		x-scheme-handler/http x-scheme-handler/https text/html application/xhtml+xml ||
+		warn "could not set the default MIME handlers with xdg-mime"
+	run arch-chroot "$mountpoint" runuser -u "$user" -- \
+		env HOME="$home" xdg-settings set default-web-browser helium.desktop ||
+		warn "could not set the default browser with xdg-settings; /etc/xdg/mimeapps.list still applies"
 }
 
 enable_services() {

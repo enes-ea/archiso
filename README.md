@@ -31,7 +31,8 @@ The installer runs a small fzf/gum UI, ranks the Arch and CachyOS mirrors once
 inside the live environment and copies the ranked lists to the target. DNS goes
 through `dnscrypt-proxy` to Quad9 over DoH, with site-level block rules; an
 nftables host firewall and the Tailscale and openconnect/vpn-slice packages are
-installed on both profiles.
+installed on both profiles. Helium is the default browser, with hardened
+Chromium policies, local-DNS settings and web MIME handlers set at install.
 
 ## Layout
 

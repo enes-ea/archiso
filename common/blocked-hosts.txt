@@ -2,8 +2,8 @@
 # One domain per line. Comments and blank lines are ignored.
 #
 # This is a name-level block, not a firewall:
-#   - DoH in the browser bypasses it. Firefox: set network.trr.mode=5, or keep
-#     DoH off, otherwise the hosts file is not consulted.
+#   - Browser DoH bypasses it. The Helium policy disables DoH so lookups use
+#     the system resolver and these entries apply.
 #   - A VPN, proxy, or direct IP access bypasses it.
 #   - systemd-resolved reads /etc/hosts through nss-files, so normal DNS
 #     lookups do use these entries.
