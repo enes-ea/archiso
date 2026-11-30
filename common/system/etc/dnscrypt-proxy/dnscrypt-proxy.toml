@@ -1,0 +1,46 @@
+# Quad9 over DoH. The system resolver points at 127.0.0.1:53.
+#
+# Quad9 filtered (malware) DoH endpoints. The service runs as a DynamicUser, so
+# only paths that systemd makes writable for it are used below.
+
+listen_addresses = ['127.0.0.1:53']
+server_names = ['quad9-doh-ip4-port443-filter-pri', 'quad9-doh-ip6-port443-filter-pri']
+
+ipv4_servers = true
+ipv6_servers = true
+require_dnssec = true
+require_nolog = false
+require_nofilter = false
+
+timeout = 5000
+keepalive = 30
+netprobe_timeout = 60
+ignore_system_dns = true
+
+# Plain DNS only to resolve the DoH endpoint names, then DoH for everything.
+bootstrap_resolvers = ['9.9.9.9:53', '149.112.112.112:53']
+
+cache = true
+cache_size = 4096
+cache_min_ttl = 2400
+cache_max_ttl = 86400
+cache_neg_min_ttl = 60
+cache_neg_max_ttl = 600
+
+[sources]
+
+[sources.public-resolvers]
+urls = [
+  'https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/public-resolvers.md',
+  'https://download.dnscrypt.info/resolvers-list/v3/public-resolvers.md',
+  'https://cdn.jsdelivr.net/gh/DNSCrypt/dnscrypt-resolvers@master/v3/public-resolvers.md'
+]
+cache_file = '/var/cache/dnscrypt-proxy/public-resolvers.md'
+minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
+refresh_delay = 73
+prefix = ''
+
+[blocked_names]
+blocked_names_file = '/etc/dnscrypt-proxy/blocked-names.txt'
+log_file = '/var/log/dnscrypt-proxy/blocked-names.log'
+log_format = 'tsv'

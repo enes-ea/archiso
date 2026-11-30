@@ -5,3 +5,6 @@ sshd.service
 syncthing@enes.service
 smartd.service
 paccache.timer
+dnscrypt-proxy.service
+nftables.service
+tailscaled.service

@@ -1,0 +1,8 @@
+# dnscrypt-proxy blocked_names patterns. Glob syntax; no leading dot.
+# Site-level blocks only: YouTube video CDNs (googlevideo, ytimg) stay open so
+# embeds and thumbnails keep working.
+
+*.kick.com
+*.youtube.com
+youtu.be
+*.youtube-nocookie.com

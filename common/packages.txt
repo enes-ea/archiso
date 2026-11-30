@@ -26,6 +26,13 @@ rsync
 aria2
 wget
 
+# Filesystem tools (exfat is mounted by the kernel; these are mkfs/fsck)
+exfatprogs
+
+# Encrypted DNS and host firewall
+dnscrypt-proxy
+nftables
+
 # Graphics, shared parts only
 mesa
 mesa-utils
