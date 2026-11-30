@@ -207,17 +207,27 @@ prompt_passwords() {
 	ui_phase "Account passwords"
 	local first second
 	if ui_confirm "Set a password for enes and root? Default is each account name."; then
-		first=$(ui_password "New password:") || true
-		second=$(ui_password "Repeat password:") || true
-		if [[ -z $first ]]; then
-			warn "empty password; keeping the default account names"
-		elif [[ $first != "$second" ]]; then
-			die "passwords do not match"
-		else
-			[[ ${#first} -ge 8 ]] || warn "password is shorter than 8 characters"
-			INSTALL_PASSWORD=$first
-			INSTALL_ROOT_PASSWORD=$first
-		fi
+		while true; do
+			if ! first=$(ui_password "New password:"); then
+				warn "cancelled; keeping the default account names"
+				break
+			fi
+			if [[ -z $first ]]; then
+				warn "empty password; keeping the default account names"
+				break
+			fi
+			if ! second=$(ui_password "Repeat password:"); then
+				warn "cancelled; keeping the default account names"
+				break
+			fi
+			if [[ $first == "$second" ]]; then
+				[[ ${#first} -ge 8 ]] || warn "password is shorter than 8 characters"
+				INSTALL_PASSWORD=$first
+				INSTALL_ROOT_PASSWORD=$first
+				break
+			fi
+			warn "passwords do not match; try again"
+			done
 	fi
 
 	if [[ $FORCE_PASSWORD_CHANGE -eq 0 ]] &&
