@@ -119,6 +119,13 @@ ui_confirm() {
 	gum confirm "$1"
 }
 
+# Same, but Enter means yes. Use for retry prompts where the default action
+# should be to continue rather than abort.
+ui_confirm_yes() {
+	tui_available || return 1
+	gum confirm --default=yes "$1"
+}
+
 ui_phase() { printf '\n==> %s\n' "$*" >&2; }
 
 # Overall install progress. Call once per major step; TOTAL_STEPS must match the

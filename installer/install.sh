@@ -287,18 +287,27 @@ check_network() {
 }
 
 wifi_items() {
-	local line ssid signal security
-
 	command -v nmcli >/dev/null 2>&1 || return 1
-	nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null |
-		while IFS= read -r line; do
-			# nmcli escapes colons inside an SSID.
-			line=${line//\\:/$'\001'}
-			IFS=: read -r ssid signal security <<<"$line"
-			ssid=${ssid//$'\001'/:}
-			[[ -n $ssid ]] || continue
-			printf '%s\t%s%%  %s\n' "$ssid" "${signal:-?}" "${security:-open}"
-		done |
+	# Multiline output avoids ambiguity when an SSID contains a colon.
+	nmcli -m multiline -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null |
+		awk '
+			function emit() {
+				if (ssid != "") printf "%s\t%s%%  %s\n", ssid, sig, sec
+			}
+			/^SSID:[[:space:]]*/ {
+				emit(); ssid = $0; sub(/^SSID:[[:space:]]*/, "", ssid)
+				sig = "?"; sec = "open"
+			}
+			/^SIGNAL:[[:space:]]*/ {
+				sig = $0; sub(/^SIGNAL:[[:space:]]*/, "", sig)
+				if (sig == "") sig = "?"
+			}
+			/^SECURITY:[[:space:]]*/ {
+				sec = $0; sub(/^SECURITY:[[:space:]]*/, "", sec)
+				if (sec == "") sec = "open"
+			}
+			END { emit() }
+		' |
 		awk -F'\t' '!seen[$1]++'
 }
 
@@ -308,8 +317,7 @@ wifi_scan() {
 	nmcli radio wifi on 2>/dev/null || true
 	nmcli device wifi rescan 2>/dev/null || true
 	for i in {1..15}; do
-		if nmcli -t -f SSID device wifi list 2>/dev/null |
-			grep -q '[^[:space:]]'; then
+		if [[ -n $(wifi_items) ]]; then
 			return 0
 		fi
 		sleep 1
@@ -322,6 +330,9 @@ connect_wifi() {
 	local -a args
 	local ssid password i hidden=0
 
+	if ! nmcli -t -f DEVICE,TYPE device status 2>/dev/null | grep -q ':wifi$'; then
+		warn "no Wi-Fi device found; use Ethernet or the nmtui entry"
+	fi
 	wifi_scan || warn "no Wi-Fi networks found yet; starting anyway"
 	mapfile -t items < <(wifi_items)
 	items+=($'__manual__\tEnter a hidden SSID manually')
@@ -385,13 +396,13 @@ ensure_network() {
 	rfkill unblock wifi 2>/dev/null || true
 	nmcli radio wifi on 2>/dev/null || true
 	while ! check_network; do
-		if ! ui_confirm "Connect to a Wi-Fi network now?"; then
+		if ! ui_confirm_yes "Connect to a Wi-Fi network now?"; then
 			die "internet connection required for package installation"
 		fi
 		if connect_wifi; then
 			break
 		fi
-		warn "still offline"
+		warn "connection failed (wrong password?); try again"
 	done
 }
 
@@ -617,7 +628,8 @@ main() {
 	if check_network; then
 		log "network: online"
 	else
-		warn "network: offline; Wi-Fi can be set up after the disk selection"
+		warn "network: offline"
+		ensure_network
 	fi
 
 	select_profile
