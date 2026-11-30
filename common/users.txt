@@ -1,7 +1,8 @@
 # Accounts created by the installer.
 #
 # Format: name:groups:shell
-# The default password is the account name. Change it after the first boot.
-# Override it for a single install with INSTALL_PASSWORD=... .
+# The default password is the account name. The interactive installer offers to
+# set a password and to expire it at first login. Override it for a single
+# install with INSTALL_PASSWORD=... .
 root:root:/bin/bash
-enes:wheel:/bin/bash
+enes:wheel,libvirt:/bin/bash

@@ -18,3 +18,20 @@ linux-cachyos-bore-r8125
 
 # Networking: systemd-networkd + systemd-resolved from the base system.
 # Wired only; the desktop does not use Wi-Fi.
+
+# Virtualization
+# qemu-desktop covers x86/x86_64 guests. qemu-full additionally pulls the
+# cross-architecture emulators, qemu-user and qemu-docs; swap it in only if
+# those are needed.
+qemu-desktop
+libvirt
+virt-manager
+# Required by the libvirt default NAT network. Not enabled as a system service;
+# libvirt starts its own dnsmasq instance bound to virbr0.
+dnsmasq
+# Networking backend for virbr0 NAT.
+iptables-nft
+# UEFI firmware for guests.
+edk2-ovmf
+# Software TPM for Windows 11 guests.
+swtpm
