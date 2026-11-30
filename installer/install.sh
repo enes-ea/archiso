@@ -283,7 +283,84 @@ check_network() {
 	if curl --silent --fail --max-time 10 --head https://archlinux.org >/dev/null 2>&1; then
 		return
 	fi
-	warn "network check failed; package installation will fail without connectivity"
+	return 1
+}
+
+wifi_items() {
+	local line ssid signal security
+
+	command -v nmcli >/dev/null 2>&1 || return 1
+	nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null |
+		while IFS= read -r line; do
+			# nmcli escapes colons inside an SSID.
+			line=${line//\\:/$'\001'}
+			IFS=: read -r ssid signal security <<<"$line"
+			ssid=${ssid//$'\001'/:}
+			[[ -n $ssid ]] || continue
+			printf '%s\t%s%%  %s\n' "$ssid" "${signal:-?}" "${security:-open}"
+		done |
+		awk -F'\t' '!seen[$1]++'
+}
+
+connect_wifi() {
+	local -a items=()
+	local -a args
+	local ssid password i hidden=0
+
+	mapfile -t items < <(wifi_items)
+	items+=($'__manual__\tEnter a hidden SSID manually')
+	[[ ${#items[@]} -gt 0 ]] || return 1
+
+	ssid=$(ui_menu "Select a Wi-Fi network" "" "${items[@]}") || return 1
+	if [[ $ssid == __manual__ ]]; then
+		ssid=$(ui_input "Wi-Fi SSID:" "") || return 1
+		hidden=1
+	fi
+	[[ -n $ssid ]] || return 1
+
+	password=$(ui_password "Wi-Fi password for $ssid (empty for open):") || true
+	args=(nmcli device wifi connect "$ssid")
+	[[ $hidden -eq 1 ]] && args+=(hidden yes)
+	[[ -n $password ]] && args+=(password "$password")
+
+	if ! ui_spin "connecting to $ssid" "${args[@]}"; then
+		return 1
+	fi
+
+	for i in {1..20}; do
+		check_network && return 0
+		sleep 1
+	done
+	return 1
+}
+
+# Network is required before partitioning: otherwise the disk is wiped and
+# pacstrap has nothing to install from.
+ensure_network() {
+	if check_network; then
+		return 0
+	fi
+	warn "no internet connection detected"
+	if [[ $DRY_RUN -eq 1 ]]; then
+		warn "dry run: continuing without connectivity"
+		return 0
+	fi
+	if ! tui_available || ! command -v nmcli >/dev/null 2>&1; then
+		warn "connect with nmtui or nmcli, then rerun the installer"
+		die "internet connection required"
+	fi
+
+	rfkill unblock wifi 2>/dev/null || true
+	nmcli radio wifi on 2>/dev/null || true
+	while ! check_network; do
+		if ! ui_confirm "Connect to a Wi-Fi network now?"; then
+			die "internet connection required for package installation"
+		fi
+		if connect_wifi; then
+			break
+		fi
+		warn "still offline"
+	done
 }
 
 # Best-effort SMART health check before erasing. USB bridges often expose no
@@ -513,6 +590,7 @@ main() {
 
 	validate_whole_disk "$DISK"
 	smart_check "$DISK"
+	ensure_network
 
 	local esp root
 	esp=$(partition_path "$DISK" 1)
@@ -529,7 +607,6 @@ main() {
 	printf 'There is no undo.\n' >&2
 	confirm_destructive "Destructive operation confirmed for $DISK." "$(basename "$DISK")"
 
-	check_network
 	rank_mirrors
 
 	if findmnt --mountpoint "$MOUNTPOINT" >/dev/null 2>&1; then
