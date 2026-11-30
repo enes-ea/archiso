@@ -143,18 +143,84 @@ ui_step() {
 	fi
 }
 
+ui_net_rx() {
+	awk 'NR > 2 { gsub(":", "", $1); if ($1 != "lo") rx += $2 } END { printf "%d", rx + 0 }' \
+		/proc/net/dev 2>/dev/null || printf '0'
+}
+
+ui_fmt_rate() {
+	local bytes=$1
+	printf '%d.%d MiB/s' "$((bytes / 1048576))" \
+		"$(((bytes % 1048576) * 10 / 1048576))"
+}
+
+# Read complete new lines appended to UI_LOG into the progress counters.
+# shellcheck disable=SC2034 # nameref targets are written here and read by the caller
+ui_progress_read() {
+	local -n p_total=$1 p_installed=$2 p_detail=$3 p_last=$4 p_offset=$5
+	local LC_ALL=C
+	local size chunk complete partial line consumed
+
+	size=$(stat -c %s "$UI_LOG" 2>/dev/null || printf '0')
+	((size > p_offset)) || return 0
+	chunk=''
+	IFS= read -r -d '' chunk < <(
+		tail -c +$((p_offset + 1)) "$UI_LOG" | head -c $((size - p_offset))
+	) || true
+	[[ -n $chunk ]] || return 0
+	chunk=${chunk//$'\r'/$'\n'}
+	[[ $chunk == *$'\n'* ]] || return 0
+
+	partial=${chunk##*$'\n'}
+	complete=${chunk%$'\n'*}
+	consumed=$((${#chunk} - ${#partial}))
+	p_offset=$((p_offset + consumed))
+
+	while IFS= read -r line; do
+		[[ -n $line ]] || continue
+		p_last=${line:0:100}
+		if [[ $line =~ Package[s]?\ \(([0-9]+)\) ]]; then
+			p_total=${BASH_REMATCH[1]}
+		elif [[ $line =~ ^installing\ (.+)\.\.\.$ ]]; then
+			p_installed=$((p_installed + 1))
+			p_detail=${BASH_REMATCH[1]}
+		fi
+	done <<<"$complete"
+}
+
+ui_progress_line() {
+	local title=$1 total=$2 installed=$3 detail=$4 last=$5 speed=$6 frame=$7
+	local width=26 pct filled fill empty
+
+	if ((total > 0)); then
+		((installed > total)) && installed=$total
+		pct=$((installed * 100 / total))
+		filled=$((installed * width / total))
+		((filled > width)) && filled=$width
+		fill=$(printf '%*s' "$filled" '' | tr ' ' '#')
+		empty=$(printf '%*s' "$((width - filled))" '' | tr ' ' '-')
+		printf '\r\033[2K  [%s] %3d%%  %s (%d/%d) %s' \
+			"$fill$empty" "$pct" "$title" "$installed" "$total" "${detail:0:32}"
+	else
+		printf '\r\033[2K  %s %s' "$frame" "${last:0:100}"
+	fi
+	((speed > 0)) && printf '  <- %s' "$(ui_fmt_rate "$speed")"
+}
+
 # ui_run_progress <title> <command...>
 #
-# Streams the command output through a parser. pacman's "Packages (N)" header
-# and "installing <pkg>..." lines drive a real percentage bar; other output
-# shows the latest line. The full transcript still goes to UI_LOG. Only use it
-# for steps that do not return values through shell variables: the command runs
-# in a pipeline.
+# Runs the command in the background, tails its output into a percentage bar,
+# and samples /proc/net/dev for an accumulated download rate. pacman's
+# "Package (N)" header and "installing <pkg>..." lines drive the bar; other
+# steps fall back to the latest output line. Only use it for steps that do not
+# return values through shell variables.
+# shellcheck disable=SC2034 # offset is passed by name to ui_progress_read
 ui_run_progress() {
 	local title=$1
 	shift
 	local -a cmd=("$@")
-	local rc=0 width=26 total=0 done=0 detail='' pct filled fill empty i=0
+	local rc=0 total=0 installed=0 detail='' last='' offset=0
+	local start_rx start_s now elapsed speed=0 i=0
 
 	if [[ $TUI_ENABLED -ne 1 ]]; then
 		log "$title"
@@ -168,43 +234,44 @@ ui_run_progress() {
 
 	log "$title"
 	printf '\n' >&2
-	if "${cmd[@]}" 2>&1 | tee -a "$UI_LOG" | tr '\r' '\n' |
-		while IFS= read -r line; do
-			if [[ $line =~ Package[s]?\ \(([0-9]+)\) ]]; then
-				total=${BASH_REMATCH[1]}
-			elif [[ $line =~ ^installing\ (.+)\.\.\.$ ]]; then
-				done=$((done + 1))
-				detail=${BASH_REMATCH[1]}
-			fi
+	offset=$(stat -c %s "$UI_LOG" 2>/dev/null || printf '0')
+	start_rx=$(ui_net_rx)
+	start_s=$SECONDS
 
-			if ((total > 0)); then
-				((done > total)) && done=$total
-				pct=$((done * 100 / total))
-				filled=$((done * width / total))
-				((filled > width)) && filled=$width
-				fill=$(printf '%*s' "$filled" '' | tr ' ' '#')
-				empty=$(printf '%*s' "$((width - filled))" '' | tr ' ' '-')
-				printf '\r\033[2K  [%s] %3d%%  %s (%d/%d) %s' \
-					"$fill$empty" "$pct" "$title" "$done" "$total" "${detail:-}"
-			else
-				printf '\r\033[2K  %s %s' \
-					"${UI_SPINNER_FRAMES[i % 4]}" "${line:0:100}"
-				i=$((i + 1))
-			fi
-		done; then
-		rc=0
-	else
-		rc=$?
-	fi
+	"${cmd[@]}" >>"$UI_LOG" 2>&1 &
+	local pid=$!
+	while kill -0 "$pid" 2>/dev/null; do
+		ui_progress_read total installed detail last offset
+		now=$(ui_net_rx)
+		elapsed=$((SECONDS - start_s))
+		((elapsed < 1)) && elapsed=1
+		speed=$(((now - start_rx) / elapsed))
+		ui_progress_line "$title" "$total" "$installed" "$detail" "$last" "$speed" \
+			"${UI_SPINNER_FRAMES[i % 4]}" >&2
+		i=$((i + 1))
+		sleep 0.3
+	done
+	wait "$pid" || rc=$?
+
+	ui_progress_read total installed detail last offset
+	now=$(ui_net_rx)
+	elapsed=$((SECONDS - start_s))
+	((elapsed < 1)) && elapsed=1
+	speed=$(((now - start_rx) / elapsed))
+	ui_progress_line "$title" "$total" "$installed" "$detail" "$last" "$speed" \
+		"${UI_SPINNER_FRAMES[i % 4]}" >&2
 	printf '\r\033[2K' >&2
 	if ((rc != 0)); then
 		printf '  [failed] %s\n\n' "$title" >&2
 		tail -n 30 "$UI_LOG" >&2 || true
 	else
-		printf '  [ok] %s\n' "$title" >&2
+		printf '  [ok] %s' "$title" >&2
+		((speed > 0)) && printf '  average %s' "$(ui_fmt_rate "$speed")"
+		printf '\n' >&2
 	fi
 	return "$rc"
 }
+
 ui_spin() {
 	local title=$1
 	shift
