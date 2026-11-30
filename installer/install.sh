@@ -614,6 +614,12 @@ main() {
 	ui_banner "Arch/CachyOS installer" \
 		"One image for both machines. Choose the profile, then the target disk."
 
+	if check_network; then
+		log "network: online"
+	else
+		warn "network: offline; Wi-Fi can be set up after the disk selection"
+	fi
+
 	select_profile
 	awk -F: -v user="$TARGET_USER" '$1 == user { found = 1 } END { exit !found }' \
 		"$REPO_ROOT/common/users.txt" || die "user not declared in common/users.txt: $TARGET_USER"
