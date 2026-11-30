@@ -2,7 +2,8 @@
 
 ## 1. Project goal
 
-Create two independent, bootable installation ISOs:
+Create one bootable installation ISO for two machines. The target profile is
+selected while installing:
 
 - **Desktop:** CachyOS Zen4 / x86-64-v4 configuration.
 - **Laptop:** CachyOS x86-64-v3 configuration.
@@ -66,6 +67,12 @@ Keep hardware-specific packages and settings in their respective profiles.
   Realtek RTL8125 NIC. The desktop does not use Wi-Fi.
 - Laptop uses NetworkManager.
 - No `iwd`, Bluetooth manager or other network manager is installed.
+- DNS goes through `dnscrypt-proxy` to Quad9 over DoH on `127.0.0.1`; Quad9
+  filtered blocks malware, and site-level rules block selected domains.
+- An nftables host firewall on both profiles denies unsolicited input and keeps
+  forward/output open for libvirt NAT and Tailscale.
+- Tailscale and openconnect with `vpn-slice` are installed on the target; the
+  live ISO has no VPN.
 
 ### Kernel command line
 
@@ -122,6 +129,7 @@ arch-config/
 │   └── profile/
 ├── installer/
 │   ├── install.sh
+│   ├── tui.sh
 │   ├── partition.sh
 │   ├── packages.sh
 │   ├── configure.sh
@@ -132,9 +140,12 @@ arch-config/
 │   └── backup.sh
 ├── iso/
 │   ├── build.sh
-│   ├── common/
-│   ├── desktop/
-│   └── laptop/
+│   └── profile/
+│       ├── profiledef.sh
+│       ├── packages.x86_64
+│       ├── pacman.conf
+│       ├── airootfs/
+│       └── efiboot/
 ├── scripts/
 │   ├── inventory.sh
 │   ├── validate.sh
@@ -169,7 +180,13 @@ Use an encrypted archive stored separately on the Ventoy USB.
 Include:
 - GPG private/public keys and trust information.
 - SSH private/public keys.
-- gopass password store.
+- gopass password store and configuration.
+- GitHub CLI auth (`~/.config/gh`).
+- Tailscale node state (`/var/lib/tailscale/tailscaled.state`).
+
+`base` and `machine` archives keep portable data separate from host-specific
+SSH and Tailscale identity. Machine archives record the source hostname and are
+refused on a different host unless forced.
 
 Requirements:
 - Never store plaintext secrets in Git or ISO files.
@@ -221,13 +238,13 @@ Disk encryption and secrets-backup encryption are separate concerns: the system 
 - Add safeguards against accidental disk erasure.
 
 ### Milestone 8 — ISO generation
-- Build desktop and laptop ISOs using Archiso.
+- Build the unified ISO using Archiso.
 - Include the installer and required live-environment tools.
 - Generate SHA256 checksums.
 - Keep generated ISO artifacts out of Git.
 
 ### Milestone 9 — Validation
-- Test both ISOs in disposable VMs.
+- Test the unified ISO in disposable VMs for both profiles.
 - Test booting through Ventoy.
 - Verify partitioning, package installation, bootloader, networking, and configuration.
 - Test secret restoration.
@@ -236,19 +253,15 @@ Disk encryption and secrets-backup encryption are separate concerns: the system 
 ## 7. Build commands
 
 ```bash
-./iso/build.sh desktop
-./iso/build.sh laptop
-./iso/build.sh all
+./iso/build.sh
 ```
 
 Expected output:
 
 ```text
 output/
-├── arch-desktop.iso
-├── arch-desktop.iso.sha256
-├── arch-laptop.iso
-└── arch-laptop.iso.sha256
+├── arch-unified.iso
+└── arch-unified.iso.sha256
 ```
 
 ## 8. Safety requirements
