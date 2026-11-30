@@ -693,9 +693,7 @@ main() {
 		die "system configuration failed"
 	ui_step "creating users and home directories"
 	sync_live_mirrorlists "$MOUNTPOINT"
-	# Package sysusers.d files (libvirt, qemu, ...) only take effect at first
-	# boot, but create_users needs those groups now.
-	run arch-chroot "$MOUNTPOINT" systemd-sysusers
+	ensure_declared_groups "$MOUNTPOINT" "$REPO_ROOT"
 	create_users "$MOUNTPOINT" "$REPO_ROOT"
 	enable_installer_sudo "$MOUNTPOINT"
 	create_home_dirs "$MOUNTPOINT" "$REPO_ROOT" "$TARGET_USER"

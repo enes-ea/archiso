@@ -161,6 +161,31 @@ create_user() {
 	fi
 }
 
+# Packages that ship sysusers.d entries (libvirt, qemu, ...) only materialize
+# those groups at first boot. create_users needs them now, so create any group
+# declared in users.txt that is still missing. This avoids depending on
+# systemd-sysusers being present in the target at install time.
+ensure_declared_groups() {
+	local mountpoint=$1 repo_root=$2
+	local manifest="$repo_root/common/users.txt"
+	local user groups group
+
+	[[ -f $manifest ]] || die "user manifest not found: $manifest"
+	while IFS=: read -r user groups _; do
+		[[ -n $user ]] || continue
+		IFS=, read -r -a list <<<"${groups:-wheel}"
+		for group in "${list[@]}"; do
+			[[ -n $group ]] || continue
+			if awk -F: -v g="$group" '$1 == g { found = 1 } END { exit !found }' \
+				"$mountpoint/etc/group" 2>/dev/null; then
+				continue
+			fi
+			log "creating missing group $group"
+			run groupadd --root "$mountpoint" --system "$group"
+		done
+	done < <(awk '!/^[[:space:]]*#/ && NF' "$manifest")
+}
+
 create_users() {
 	local mountpoint=$1 repo_root=$2
 	local manifest="$repo_root/common/users.txt"
