@@ -17,6 +17,8 @@ build/
 packages/*/src/
 packages/*/pkg/
 *.pkg.tar.zst
+# scratch bare checkouts created by packages/update-forks.sh
+packages/*/*-git/
 
 # Secrets
 *.key
