@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
 # Restore a secrets archive into a target system.
 #
-# Runs on the live ISO as root, or against a mounted target root. The archive is
-# decrypted into a private temporary directory, validated, then merged into the
-# target user's home with restrictive permissions.
+# Two archive kinds:
+#   base     portable: GPG, gopass, gh
+#   machine  this host only: ~/.ssh and the Tailscale node state
 #
-# Usage: restore-secrets.sh --user NAME [--root DIR] [--force] ARCHIVE
+# The kind is read from the encrypted META file, so a base archive can never
+# write SSH or Tailscale data, and a machine archive can never write gpg/gopass.
+#
+# Runs on the live ISO as root, or against a mounted target root.
+#
+# Usage: restore-secrets.sh --user NAME [--root DIR] [--kind auto|base|machine]
+#                           [--force] ARCHIVE
 #
 # Environment:
 #   PASSPHRASE_FILE  Read the passphrase from this file (tests only).
 set -Eeuo pipefail
 umask 077
+
+# Machine-kind failures exit 4 so the installer can warn and continue.
+# shellcheck disable=SC2154 # rc is assigned inside the trap.
+trap 'rc=$?; if [[ ${RESTORE_KIND:-} == machine ]]; then exit 4; fi; exit "$rc"' ERR
 
 if [[ -z ${GPG_TTY:-} && -t 0 ]]; then
 	GPG_TTY=$(tty)
@@ -18,23 +28,39 @@ if [[ -z ${GPG_TTY:-} && -t 0 ]]; then
 fi
 
 readonly PROG=${0##*/}
+readonly BASE_HOME_PATHS=(.gnupg .local/share/gopass .config/gopass .config/gh)
+readonly MACHINE_HOME_PATHS=(.ssh)
+readonly STATE_NAME=var/lib/tailscale/tailscaled.state
 
-die() { printf '%s: error: %s\n' "$PROG" "$*" >&2; exit 1; }
+# Set once the archive kind is known. Machine failures then exit 4 so the
+# installer can warn and continue; base failures abort.
+RESTORE_KIND=
+
+die() {
+	printf '%s: error: %s\n' "$PROG" "$*" >&2
+	if [[ $RESTORE_KIND == machine ]]; then
+		exit 4
+	fi
+	exit 1
+}
 info() { printf '%s: %s\n' "$PROG" "$*" >&2; }
 
 usage() {
 	cat >&2 <<'EOF'
-Usage: restore-secrets.sh --user NAME [--root DIR] [--force] ARCHIVE
+Usage: restore-secrets.sh --user NAME [--root DIR] [--kind auto|base|machine]
+                          [--force] ARCHIVE
 
   --user NAME   Target account that receives the files.
   --root DIR    Mounted target root. Default: /
-  --force       Overwrite existing secret directories.
+  --kind        Expected archive kind. Default: auto (read from META).
+  --force       Overwrite existing paths and accept a hostname mismatch.
   ARCHIVE       Encrypted archive created by backup.sh.
 EOF
 }
 
 TARGET_ROOT=/
 TARGET_USER=
+KIND_REQUEST=auto
 FORCE=0
 ARCHIVE=
 
@@ -46,6 +72,10 @@ while [[ $# -gt 0 ]]; do
 		;;
 	--root)
 		TARGET_ROOT=${2:-}
+		shift 2
+		;;
+	--kind)
+		KIND_REQUEST=${2:-}
 		shift 2
 		;;
 	--force)
@@ -71,6 +101,14 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
+case $KIND_REQUEST in
+auto | base | machine) ;;
+*)
+	usage
+	exit 64
+	;;
+esac
+
 [[ -n $TARGET_USER ]] || { usage; exit 64; }
 [[ -n $ARCHIVE ]] || { usage; exit 64; }
 [[ -f $ARCHIVE ]] || die "archive not found: $ARCHIVE"
@@ -91,14 +129,6 @@ IFS=: read -r uid gid home <<<"$entry"
 target_home="${TARGET_ROOT%/}$home"
 [[ -d $target_home ]] || die "target home does not exist: $target_home"
 
-readonly -a OUR_PATHS=(.gnupg .ssh .local/share/gopass)
-
-for rel in "${OUR_PATHS[@]}"; do
-	if [[ -e $target_home/$rel && $FORCE -ne 1 ]]; then
-		die "already exists, use --force to overwrite: $target_home/$rel"
-	fi
-done
-
 workdir=$(mktemp -d)
 cleanup() { rm -rf -- "$workdir"; }
 trap cleanup EXIT
@@ -111,36 +141,129 @@ if [[ -n ${PASSPHRASE_FILE:-} ]]; then
 	gpg_args+=(--batch --pinentry-mode loopback --passphrase-file "$PASSPHRASE_FILE")
 fi
 
+if [[ -f "$ARCHIVE.sha256" ]]; then
+	info "verifying archive checksum"
+	expected=$(cut -d' ' -f1 "$ARCHIVE.sha256")
+	actual=$(sha256sum "$ARCHIVE" | cut -d' ' -f1)
+	[[ $expected == "$actual" ]] || die "archive checksum does not match $ARCHIVE.sha256"
+fi
+
 info "decrypting archive"
 gpg "${gpg_args[@]}" "$ARCHIVE" || die "decryption failed"
-
 [[ -f $plain ]] || die "decrypted archive is missing"
 
-# Reject anything outside the expected layout before extracting.
-unexpected=$(tar --list --gzip --file "$plain" | grep -vE '^(\./)?(\.gnupg|\.ssh|\.local/share/gopass)(/|$)' | head -1 || true)
-[[ -z $unexpected ]] || die "archive contains unexpected path:$unexpected"
+tar --list --gzip --file "$plain" >"$workdir/list" || die "cannot list archive"
+
+meta_kind=
+meta_host=
+mkdir -p "$workdir/meta"
+if tar --extract --gzip --file "$plain" --directory "$workdir/meta" META 2>/dev/null; then
+	while IFS='=' read -r key value; do
+		case $key in
+		kind) meta_kind=$value ;;
+		host) meta_host=$value ;;
+		esac
+	done <"$workdir/meta/META"
+fi
+
+if [[ -z $meta_kind ]]; then
+	has_base=0 has_machine=0
+	grep -qE '^\.gnupg(/|$)' "$workdir/list" && has_base=1
+	grep -qE '^(\.ssh(/|$)|var/lib/tailscale/tailscaled\.state$)' "$workdir/list" && has_machine=1
+	if ((has_base == 1 && has_machine == 1)); then
+		die "archive mixes base and machine content; rebuild it with backup.sh"
+	elif ((has_base == 1)); then
+		meta_kind=base
+	elif ((has_machine == 1)); then
+		meta_kind=machine
+	else
+		die "cannot determine archive kind and no META file is present"
+	fi
+fi
+
+case $meta_kind in
+base | machine) ;;
+*) die "invalid archive kind in META: $meta_kind" ;;
+esac
+RESTORE_KIND=$meta_kind
+
+if [[ $KIND_REQUEST != auto && $KIND_REQUEST != "$meta_kind" ]]; then
+	die "archive is kind '$meta_kind', requested '$KIND_REQUEST'"
+fi
+
+if [[ $meta_kind == machine ]]; then
+	target_host=$(head -1 "$TARGET_ROOT/etc/hostname" 2>/dev/null || true)
+	if [[ -n $meta_host && -n $target_host && $meta_host != "$target_host" && $FORCE -ne 1 ]]; then
+		printf '%s: error: machine archive is for %s but the target is %s; use --force to override\n' \
+			"$PROG" "$meta_host" "$target_host" >&2
+		exit 3
+	fi
+fi
+
+if [[ $meta_kind == base ]]; then
+	allowed='^(META|\.gnupg|\.local/share/gopass|\.config/gopass|\.config/gh)(/|$)'
+	home_paths=("${BASE_HOME_PATHS[@]}")
+	root_paths=()
+else
+	allowed='^(META|\.ssh(/|$)|var/lib/tailscale/tailscaled\.state$)'
+	home_paths=("${MACHINE_HOME_PATHS[@]}")
+	root_paths=("$STATE_NAME")
+fi
+
+unexpected=$(grep -vE "$allowed" "$workdir/list" | head -1 || true)
+[[ -z $unexpected ]] || die "archive contains unexpected path: $unexpected"
+
+check_exists() {
+	local path=$1
+	if [[ -e $path && $FORCE -ne 1 ]]; then
+		die "already exists, use --force to overwrite: $path"
+	fi
+}
+for rel in "${home_paths[@]}"; do
+	check_exists "$target_home/$rel"
+done
+for rel in "${root_paths[@]}"; do
+	check_exists "$TARGET_ROOT/$rel"
+done
 
 mkdir -p "$workdir/tree"
-tar --extract --gzip --file "$plain" --directory "$workdir/tree" --no-same-owner
+tar --extract --gzip --file "$plain" --directory "$workdir/tree" --no-same-owner ||
+	die "cannot extract archive"
 
-for rel in "${OUR_PATHS[@]}"; do
+for rel in "${home_paths[@]}"; do
 	[[ -e $workdir/tree/$rel ]] || continue
 	rm -rf -- "${target_home:?}/$rel"
 	mkdir -p -- "$(dirname -- "$target_home/$rel")"
 	cp -a "$workdir/tree/$rel" "$target_home/$rel"
 	chmod 700 "$target_home/$rel"
+	if [[ $EUID -eq 0 ]]; then
+		chown -R "$uid:$gid" "$target_home/$rel"
+	fi
+done
+
+for rel in "${root_paths[@]}"; do
+	[[ -e $workdir/tree/$rel ]] || continue
+	destination="$TARGET_ROOT/$rel"
+	rm -rf -- "$destination"
+	mkdir -p -- "$(dirname -- "$destination")"
+	cp -a "$workdir/tree/$rel" "$destination"
+	if [[ $EUID -eq 0 ]]; then
+		chown root:root "$(dirname -- "$destination")"
+		chown root:root "$destination"
+	fi
+	chmod 700 "$(dirname -- "$destination")"
+	chmod 600 "$destination"
 done
 
 if [[ $EUID -eq 0 ]]; then
-	chown -R "$uid:$gid" "$target_home/.gnupg" "$target_home/.ssh" 2>/dev/null || true
-	# The restore runs with umask 077 and mkdir -p creates parents as root.
-	# Without this, ~/.local/share stays root-owned and unwritable.
-	chown "$uid:$gid" "$target_home/.local" 2>/dev/null || true
+	chown "$uid:$gid" "$target_home/.local" "$target_home/.config" 2>/dev/null || true
 	chown -R "$uid:$gid" "$target_home/.local/share" 2>/dev/null || true
 fi
 
+find "$target_home/.gnupg" -type d -exec chmod 700 {} + 2>/dev/null || true
 find "$target_home/.ssh" -type f -exec chmod 600 {} + 2>/dev/null || true
 find "$target_home/.ssh" -type d -exec chmod 700 {} + 2>/dev/null || true
+find "$target_home/.config/gh" -type f -exec chmod 600 {} + 2>/dev/null || true
 
-info "restored: ${OUR_PATHS[*]} into $target_home"
+info "restored kind '$meta_kind': ${home_paths[*]} ${root_paths[*]} into $target_home"
 info "verify ownership and permissions before rebooting"

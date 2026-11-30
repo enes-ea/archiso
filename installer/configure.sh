@@ -56,6 +56,37 @@ add_tmpfs_tmp() {
 	cat "$spec" >>"$mountpoint/etc/fstab"
 }
 
+# Append common/blocked-hosts.txt entries to the target /etc/hosts. This is a
+# name-level block: it stops A/AAAA resolution for the domain, but not DoH or
+# direct IP access. See the manifest comments for the caveats.
+apply_blocked_hosts() {
+	local mountpoint=$1 repo_root=$2
+	local manifest="$repo_root/common/blocked-hosts.txt"
+	[[ -f $manifest ]] || return 0
+
+	local domain count=0
+	while read -r domain _; do
+		[[ -n $domain ]] || continue
+		[[ $domain =~ ^[A-Za-z0-9._-]+$ ]] || {
+			warn "skipping invalid blocked host: $domain"
+			continue
+		}
+		count=$((count + 1))
+		if [[ $DRY_RUN -eq 1 ]]; then
+			printf '[dry-run] block %s in %s/etc/hosts\n' "$domain" "$mountpoint"
+			continue
+		fi
+		[[ -f $mountpoint/etc/hosts ]] ||
+			printf '127.0.0.1 localhost\n::1 localhost\n' >"$mountpoint/etc/hosts"
+		grep -qxF "0.0.0.0 $domain" "$mountpoint/etc/hosts" ||
+			printf '0.0.0.0 %s\n' "$domain" >>"$mountpoint/etc/hosts"
+		grep -qxF ":: $domain" "$mountpoint/etc/hosts" ||
+			printf ':: %s\n' "$domain" >>"$mountpoint/etc/hosts"
+	done < <(awk '!/^[[:space:]]*#/ && NF { print $1 }' "$manifest")
+
+	[[ $count -eq 0 ]] || log "blocked $count host(s) in /etc/hosts"
+}
+
 apply_configuration() {
 	local mountpoint=$1 profile=$2 repo_root=$3 disk=$4
 
@@ -101,11 +132,19 @@ apply_configuration() {
 		set_root_noatime "$mountpoint/etc/fstab"
 		add_tmpfs_tmp "$mountpoint" "$profile" "$repo_root"
 	fi
+
+	apply_blocked_hosts "$mountpoint" "$repo_root"
 }
 
 create_user() {
 	local mountpoint=$1 user=$2 groups=$3 shell=$4
-	local password=${INSTALL_PASSWORD:-$user}
+	local password
+
+	if [[ $user == root ]]; then
+		password=${INSTALL_ROOT_PASSWORD:-${INSTALL_PASSWORD:-root}}
+	else
+		password=${INSTALL_PASSWORD:-$user}
+	fi
 
 	if [[ $user == root ]]; then
 		log "configuring root account"
@@ -116,7 +155,7 @@ create_user() {
 	fi
 
 	if [[ $DRY_RUN -eq 1 ]]; then
-		printf '[dry-run] set default password for %s\n' "$user"
+		printf '[dry-run] set password for %s\n' "$user"
 	else
 		printf '%s:%s\n' "$user" "$password" | arch-chroot "$mountpoint" chpasswd
 	fi
@@ -131,6 +170,10 @@ create_users() {
 	while IFS=: read -r user groups shell; do
 		[[ -n $user ]] || continue
 		create_user "$mountpoint" "$user" "${groups:-wheel}" "${shell:-/bin/bash}"
+		if [[ $user != root && ${FORCE_PASSWORD_CHANGE:-0} -eq 1 ]]; then
+			log "expiring password for $user"
+			run arch-chroot "$mountpoint" chage -d 0 "$user"
+		fi
 	done < <(awk '!/^[[:space:]]*#/ && NF' "$manifest")
 
 	log "allowing wheel group sudo"

@@ -5,7 +5,7 @@
 # the disk you select. Every destructive step requires typed confirmation.
 #
 # Usage: install.sh [--profile desktop|laptop] [--disk /dev/X] [--user NAME]
-#                    [--dry-run]
+#                    [--no-rank] [--dry-run]
 set -Eeuo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
@@ -13,9 +13,13 @@ readonly SCRIPT_DIR
 REPO_ROOT=$(dirname -- "$SCRIPT_DIR")
 readonly REPO_ROOT
 readonly MOUNTPOINT=/mnt
+UI_LOG=${UI_LOG:-/tmp/archiso-install-ui.log}
+INSTALL_LOG=${INSTALL_LOG:-/root/archiso-install.log}
 
 # shellcheck source=installer/common.sh
 . "$SCRIPT_DIR/common.sh"
+# shellcheck source=installer/tui.sh
+. "$SCRIPT_DIR/tui.sh"
 # shellcheck source=installer/partition.sh
 . "$SCRIPT_DIR/partition.sh"
 # shellcheck source=installer/packages.sh
@@ -30,18 +34,81 @@ readonly MOUNTPOINT=/mnt
 PROFILE=
 DISK=
 TARGET_USER=enes
+NO_RANK=0
+INSTALL_ROOT_PASSWORD=
+FORCE_PASSWORD_CHANGE=0
+
+# Mount point used while a secrets archive is read from a removable disk. It is
+# unmounted on exit so a failed restore does not leave the USB mounted.
+ARCHIVE_MOUNT=
+
+cleanup_archive_mount() {
+	[[ -n $ARCHIVE_MOUNT ]] || return 0
+	if mountpoint -q "$ARCHIVE_MOUNT"; then
+		umount "$ARCHIVE_MOUNT" 2>/dev/null || umount -l "$ARCHIVE_MOUNT" 2>/dev/null || true
+	fi
+	rmdir -- "$ARCHIVE_MOUNT" 2>/dev/null || true
+	ARCHIVE_MOUNT=
+}
+
+# A failed install must not leave the target root mounted.
+cleanup_target_mount() {
+	mountpoint -q "$MOUNTPOINT" || return 0
+	umount -R "$MOUNTPOINT" 2>/dev/null || umount -Rl "$MOUNTPOINT" 2>/dev/null || true
+}
+
+cleanup_all() {
+	cleanup_archive_mount
+	# Never leave the temporary NOPASSWD drop-in behind.
+	if mountpoint -q "$MOUNTPOINT"; then
+		rm -f -- "$MOUNTPOINT/etc/sudoers.d/20-installer" 2>/dev/null || true
+	fi
+	cleanup_target_mount
+}
+trap cleanup_all EXIT
+
+# AUR builds run as the target user and paru/makepkg install repo dependencies
+# through sudo. The interactive prompt cannot work while output is captured by
+# the spinner, so grant NOPASSWD for the target user during the install only.
+enable_installer_sudo() {
+	local mountpoint=$1
+
+	if [[ $DRY_RUN -eq 1 ]]; then
+		printf '[dry-run] grant temporary NOPASSWD sudo to %s\n' "$TARGET_USER"
+		return 0
+	fi
+	run install -d -m 755 "$mountpoint/etc/sudoers.d"
+	printf '%s ALL=(ALL) NOPASSWD: ALL\n' "$TARGET_USER" \
+		>"$mountpoint/etc/sudoers.d/20-installer"
+	chown root:root "$mountpoint/etc/sudoers.d/20-installer"
+	chmod 0440 "$mountpoint/etc/sudoers.d/20-installer"
+	arch-chroot "$mountpoint" visudo --check
+}
+
+disable_installer_sudo() {
+	local mountpoint=$1
+
+	[[ $DRY_RUN -eq 0 ]] || return 0
+	rm -f -- "$mountpoint/etc/sudoers.d/20-installer"
+}
 
 usage() {
 	cat >&2 <<'EOF'
-Usage: install.sh [--profile desktop|laptop] [--disk /dev/X] [--user NAME] [--dry-run]
+Usage: install.sh [--profile desktop|laptop] [--disk /dev/X] [--user NAME]
+                  [--no-rank] [--dry-run]
 
   --profile    Target profile. Prompted when omitted.
   --disk       Whole disk to erase. Prompted when omitted.
   --user       Account to populate with dotfiles and AUR packages. Default: enes
+  --no-rank    Skip ranking the Arch and CachyOS mirror lists.
+  --force-password-change
+               Expire the non-root account passwords so the first login must
+               change them.
   --dry-run    Print destructive commands instead of running them.
 
 Accounts are predefined in common/users.txt. The default password is the
-account name. Change it after the first boot.
+account name. The interactive installer can set a password and can expire it
+instead. Change the default after the first boot.
 EOF
 }
 
@@ -59,6 +126,14 @@ while [[ $# -gt 0 ]]; do
 		TARGET_USER=${2:-}
 		shift 2
 		;;
+	--no-rank)
+		NO_RANK=1
+		shift
+		;;
+	--force-password-change)
+		FORCE_PASSWORD_CHANGE=1
+		shift
+		;;
 	--dry-run)
 		DRY_RUN=1
 		shift
@@ -74,16 +149,81 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
+detect_profile() {
+	case $(awk -F': ' '/^vendor_id/ { print $2; exit }' /proc/cpuinfo) in
+	AuthenticAMD) printf 'desktop' ;;
+	GenuineIntel) printf 'laptop' ;;
+	*) printf 'desktop' ;;
+	esac
+}
+
+profile_items() {
+	local detected=$1
+	local desktop laptop
+
+	desktop=$(printf 'desktop\tdesktop  |  AMD Ryzen 9 9900X  |  x86-64-v4 (Zen4)')
+	laptop=$(printf 'laptop\tlaptop   |  Intel Core i5-1135G7  |  x86-64-v3')
+
+	if [[ $detected == laptop ]]; then
+		printf '%s\n%s\n' "$laptop" "$desktop"
+	else
+		printf '%s\n%s\n' "$desktop" "$laptop"
+	fi
+}
+
 select_profile() {
 	if [[ -n $PROFILE ]]; then
 		[[ $PROFILE == desktop || $PROFILE == laptop ]] || die "invalid profile: $PROFILE"
 		return
 	fi
-	local answer
-	printf 'Profile [desktop/laptop]: ' >&2
-	read -r answer
-	[[ $answer == desktop || $answer == laptop ]] || die "invalid profile: $answer"
+
+	if ! tui_available; then
+		local answer
+		printf 'Profile [desktop/laptop]: ' >&2
+		read -r answer
+		[[ $answer == desktop || $answer == laptop ]] || die "invalid profile: $answer"
+		PROFILE=$answer
+		return
+	fi
+
+	local detected answer
+	local -a items=()
+	detected=$(detect_profile)
+	mapfile -t items < <(profile_items "$detected")
+	answer=$(ui_menu "Select the target profile. The first entry matches this CPU." "" "${items[@]}") ||
+		die "no profile selected"
 	PROFILE=$answer
+}
+
+prompt_passwords() {
+	if [[ -n ${INSTALL_PASSWORD:-} ]]; then
+		log "using INSTALL_PASSWORD from the environment"
+		return 0
+	fi
+	if ! tui_available; then
+		return 0
+	fi
+
+	ui_phase "Account passwords"
+	local first second
+	if ui_confirm "Set a password for enes and root? Default is each account name."; then
+		first=$(ui_password "New password:") || true
+		second=$(ui_password "Repeat password:") || true
+		if [[ -z $first ]]; then
+			warn "empty password; keeping the default account names"
+		elif [[ $first != "$second" ]]; then
+			die "passwords do not match"
+		else
+			[[ ${#first} -ge 8 ]] || warn "password is shorter than 8 characters"
+			INSTALL_PASSWORD=$first
+			INSTALL_ROOT_PASSWORD=$first
+		fi
+	fi
+
+	if [[ $FORCE_PASSWORD_CHANGE -eq 0 ]] &&
+		ui_confirm "Require a password change at the first login?"; then
+		FORCE_PASSWORD_CHANGE=1
+	fi
 }
 
 show_disks() {
@@ -92,15 +232,50 @@ show_disks() {
 	printf '\n' >&2
 }
 
+disk_items() {
+	pacman -Q jq >/dev/null 2>&1 || return 1
+	lsblk --json --paths --discard --nodeps --output NAME,SIZE,MODEL,SERIAL,TYPE |
+		jq -r '.blockdevices[] |
+			select(.type == "disk") |
+			select(.name | test("/dev/(zram|loop|ram)") | not) |
+			[.name, .size, (.model // "unknown"), (.serial // "none")] | @tsv'
+}
+
+# shellcheck disable=SC2016 # fzf expands {1} itself; keep it literal here.
+DISK_PREVIEW='
+printf "Layout of the selected disk:\n\n";
+lsblk --paths --discard --output NAME,SIZE,FSTYPE,MOUNTPOINTS,LABEL {1};
+printf "\nAll data on this disk is erased after the typed confirmation.\n";
+if [ -n "$(lsblk -rno MOUNTPOINTS {1} | tr -d " ")" ]; then
+	printf "WARNING: a partition is currently mounted.\n";
+fi;
+if findmnt -rno SOURCE / 2>/dev/null | grep -q "^$(printf %s {1})"; then
+	printf "WARNING: this is the disk hosting the live system.\n";
+fi
+'
+
 select_disk() {
 	if [[ -n $DISK ]]; then
 		return
 	fi
-	show_disks
+
+	if ! tui_available; then
+		show_disks
+		local answer
+		printf 'Target disk (exact path, e.g. /dev/nvme0n1): ' >&2
+		read -r answer
+		[[ -n $answer ]] || die "no disk selected"
+		DISK=$answer
+		return
+	fi
+
+	local -a items=()
+	mapfile -t items < <(disk_items 2>/dev/null)
+	[[ ${#items[@]} -gt 0 ]] || die "no disks found"
+
 	local answer
-	printf 'Target disk (exact path, e.g. /dev/nvme0n1): ' >&2
-	read -r answer
-	[[ -n $answer ]] || die "no disk selected"
+	answer=$(ui_menu "Select the whole disk to erase. All partitions and data are lost." \
+		"$DISK_PREVIEW" "${items[@]}") || die "no disk selected"
 	DISK=$answer
 }
 
@@ -109,6 +284,202 @@ check_network() {
 		return
 	fi
 	warn "network check failed; package installation will fail without connectivity"
+}
+
+# Best-effort SMART health check before erasing. USB bridges often expose no
+# SMART data; that is a warning, never a failure.
+smart_check() {
+	local disk=$1 out rc=0
+
+	command -v smartctl >/dev/null 2>&1 || return 0
+	log "reading SMART health of $disk"
+	out=$(smartctl -H -A "$disk" 2>&1) || rc=$?
+
+	if ((rc & 2)); then
+		warn "SMART data unavailable for $disk (USB bridge or permission)"
+		return 0
+	fi
+	if grep -q 'FAILED!' <<<"$out"; then
+		warn "SMART reports FAILED overall health on $disk"
+	fi
+	if ((rc & 8)); then
+		warn "SMART reports a failing attribute on $disk"
+	elif ((rc & 4)); then
+		warn "SMART reports an attribute below threshold on $disk"
+	fi
+	awk '/Reallocated_Sector_Ct|Current_Pending_Sector|Offline_Uncorrectable/ {
+		if ($NF + 0 > 0) print "SMART: " $0
+	}' <<<"$out" | while IFS= read -r line; do
+		warn "$line"
+	done
+}
+
+rank_mirrors_run() { cachyos-rate-mirrors; }
+
+# Rank the Arch, CachyOS, v3 and v4 mirror lists once. The ranked lists are
+# copied into the target by sync_live_mirrorlists, so the installed system
+# never has to rank mirrors itself. Failure is never fatal.
+rank_mirrors() {
+	if [[ $NO_RANK -eq 1 ]]; then
+		log "mirror ranking disabled by --no-rank"
+		return 0
+	fi
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log "dry run: skipping mirror ranking"
+		return 0
+	fi
+	if ! command -v cachyos-rate-mirrors >/dev/null 2>&1; then
+		warn "cachyos-rate-mirrors not found; keeping the bundled mirror lists"
+		return 0
+	fi
+	if ! ui_spin "ranking Arch and CachyOS mirrors" rank_mirrors_run; then
+		warn "mirror ranking failed; keeping the bundled mirror lists"
+	fi
+}
+
+# Disks that can hold a secrets archive. The target disk is filtered out by the
+# caller. Only the filesystems the live kernel mounts without extra packages.
+archive_device_items() {
+	lsblk --json --paths --output NAME,SIZE,FSTYPE,LABEL,TYPE,MOUNTPOINT,MODEL,SERIAL,PKNAME |
+		jq -r '
+			def walk: ., (.children[]? | walk);
+			[.blockdevices[] | walk] as $all
+			| ($all | map(select(.type == "disk") | {key: .name, value: (.model // "")}) | from_entries) as $models
+			| $all[]
+			| select(.type == "part" or .type == "disk")
+			| select(.fstype != null and .fstype != "")
+			| select(.fstype | test("^(vfat|exfat|ntfs|ntfs3|ext[234])$"))
+			| [.name, .size, .fstype, (.label // ""), (.mountpoint // ""),
+			   ((.pkname // .name) as $parent | $models[$parent] // "")] | @tsv'
+}
+
+archive_device_menu() {
+	local name size fstype label mountpoint model
+	while IFS=$'\t' read -r name size fstype label mountpoint model; do
+		[[ -n $name ]] || continue
+		[[ $name == "$DISK"* ]] && continue
+		printf '%s\t%s  %s  %-8s %s' \
+			"$name" "$size" "$fstype" "${label:--}" "${model:--}"
+		if [[ -n $mountpoint ]]; then
+			printf '  mounted at %s' "$mountpoint"
+		fi
+		printf '\n'
+	done < <(archive_device_items)
+}
+
+pick_archive_from_devices() {
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log "dry run: skipping archive browsing"
+		return 0
+	fi
+
+	local -a items=()
+	mapfile -t items < <(archive_device_menu)
+	if [[ ${#items[@]} -eq 0 ]]; then
+		warn "no removable disks with a supported filesystem found"
+		return 1
+	fi
+
+	local dev mountpoint existing
+	dev=$(ui_menu "Select the disk that holds the secrets archive" \
+		'lsblk --paths --output NAME,SIZE,FSTYPE,LABEL,MODEL,SERIAL,MOUNTPOINT {1}' "${items[@]}") ||
+		return 1
+	[[ -n $dev ]] || return 1
+
+	existing=$(lsblk -rno MOUNTPOINT "$dev" | head -1)
+	if [[ -n $existing ]]; then
+		mountpoint=$existing
+	else
+		mountpoint=$(mktemp -d /run/archiso-secrets.XXXXXX)
+		if ! mount -o ro "$dev" "$mountpoint" 2>/dev/null; then
+			rmdir -- "$mountpoint" 2>/dev/null || true
+			warn "cannot mount $dev read-only"
+			return 1
+		fi
+		ARCHIVE_MOUNT=$mountpoint
+	fi
+
+	local -a files=()
+	mapfile -t files < <(find "$mountpoint" -maxdepth 4 -type f -name '*.gpg' -print 2>/dev/null | sort)
+	if [[ ${#files[@]} -eq 0 ]]; then
+		mapfile -t files < <(find "$mountpoint" -maxdepth 4 -type f \
+			! -name '*.sha256' -size +1k -print 2>/dev/null | sort)
+	fi
+	if [[ ${#files[@]} -eq 0 ]]; then
+		warn "no files found on $dev"
+		cleanup_archive_mount
+		return 1
+	fi
+
+	local -a choices=()
+	local file size
+	for file in "${files[@]}"; do
+		size=$(stat -c '%s' "$file")
+		choices+=("$(printf '%s\t%s (%s bytes)\n' "$file" "${file#"$mountpoint"/}" "$size")")
+	done
+
+	local chosen
+	chosen=$(ui_multiselect "Select the archives (Tab toggles; base and machine can both be picked)" \
+		'ls -lh {1}; echo; if [ -f {1}.sha256 ]; then echo "checksum file present"; else echo "no checksum file"; fi' \
+		"${choices[@]}") || {
+		cleanup_archive_mount
+		return 1
+	}
+	printf '%s' "$chosen"
+}
+
+choose_archive() {
+	if ! tui_available; then
+		printf '\nRestore an encrypted secrets archive now? Leave empty to skip.\n' >&2
+		printf 'Archive path: ' >&2
+		read -r archive || true
+		printf '%s' "$archive"
+		return
+	fi
+
+	local choice
+	choice=$(ui_menu "Restore personal secrets from encrypted archives?" "" \
+		$'browse\tBrowse attached disks and pick base and/or machine archives' \
+		$'type\tType one archive path' \
+		$'skip\tSkip secrets') || return 0
+
+	case $choice in
+	browse) pick_archive_from_devices ;;
+	type) ui_input "Archive path (empty to skip):" "/path/to/secrets.tar.gz.gpg" || true ;;
+	skip) return 0 ;;
+	esac
+}
+
+verify_installation() {
+	local mountpoint=$1 profile=$2
+	local kernel
+
+	if [[ $DRY_RUN -eq 1 ]]; then
+		log "dry run: skipping installation verification"
+		return 0
+	fi
+
+	log "verifying the installation"
+	kernel=$(kernel_name "$profile" "$REPO_ROOT")
+	arch-chroot "$mountpoint" pacman -Q "$kernel" >/dev/null 2>&1 ||
+		die "verification: kernel package not installed: $kernel"
+	arch-chroot "$mountpoint" getent passwd "$TARGET_USER" >/dev/null 2>&1 ||
+		die "verification: user missing in target: $TARGET_USER"
+	[[ -s "$mountpoint/etc/fstab" ]] || die "verification: /etc/fstab is missing"
+	[[ -s "$mountpoint/etc/hostname" ]] || die "verification: /etc/hostname is missing"
+	if ! find "$mountpoint/boot/EFI/Linux" -type f -name '*.efi' -print -quit 2>/dev/null |
+		grep -q .; then
+		die "verification: no unified kernel image in /boot/EFI/Linux"
+	fi
+	log "verification passed"
+}
+
+copy_install_log() {
+	local mountpoint=$1
+
+	[[ $DRY_RUN -eq 0 ]] || return 0
+	[[ -s $INSTALL_LOG ]] || return 0
+	run install -Dm600 "$INSTALL_LOG" "$mountpoint/var/log/archiso-install.log"
 }
 
 main() {
@@ -130,12 +501,18 @@ main() {
 		fi
 	done
 
+	tui_init
+	ui_banner "Arch/CachyOS installer" \
+		"One image for both machines. Choose the profile, then the target disk."
+
 	select_profile
 	awk -F: -v user="$TARGET_USER" '$1 == user { found = 1 } END { exit !found }' \
 		"$REPO_ROOT/common/users.txt" || die "user not declared in common/users.txt: $TARGET_USER"
+	prompt_passwords
 	select_disk
 
 	validate_whole_disk "$DISK"
+	smart_check "$DISK"
 
 	local esp root
 	esp=$(partition_path "$DISK" 1)
@@ -153,46 +530,92 @@ main() {
 	confirm_destructive "Destructive operation confirmed for $DISK." "$(basename "$DISK")"
 
 	check_network
+	rank_mirrors
 
 	if findmnt --mountpoint "$MOUNTPOINT" >/dev/null 2>&1; then
 		die "$MOUNTPOINT is already mounted; unmount it first"
 	fi
 
+	ui_step "partitioning and formatting $DISK"
 	partition_disk "$DISK"
 	esp=$PARTITION_ESP
 	root=$PARTITION_ROOT
 	[[ -n $esp && -n $root ]] || die "partitioning did not report devices"
 
+	ui_step "mounting the target"
 	run mount "$root" "$MOUNTPOINT"
 	run mount --mkdir "$esp" "$MOUNTPOINT/boot"
 
-	install_repository_packages "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT"
-	apply_configuration "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" "$DISK"
+	ui_step "installing repository packages"
+	ui_spin "installing repository packages" \
+		install_repository_packages "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" ||
+		die "package installation failed"
+	ui_step "applying system configuration"
+	ui_spin "applying system configuration" \
+		apply_configuration "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" "$DISK" ||
+		die "system configuration failed"
+	ui_step "creating users and home directories"
 	sync_live_mirrorlists "$MOUNTPOINT"
+	# Package sysusers.d files (libvirt, qemu, ...) only take effect at first
+	# boot, but create_users needs those groups now.
+	run arch-chroot "$MOUNTPOINT" systemd-sysusers
 	create_users "$MOUNTPOINT" "$REPO_ROOT"
+	enable_installer_sudo "$MOUNTPOINT"
 	create_home_dirs "$MOUNTPOINT" "$REPO_ROOT" "$TARGET_USER"
+	ui_step "installing development toolchains"
 	configure_go_env "$MOUNTPOINT" "$TARGET_USER"
-	configure_rust_toolchains "$MOUNTPOINT" "$TARGET_USER"
-	install_local_packages "$MOUNTPOINT" "$REPO_ROOT" "$TARGET_USER"
-	install_aur_packages "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" "$TARGET_USER"
+	ui_spin "installing Rust toolchains" \
+		configure_rust_toolchains "$MOUNTPOINT" "$TARGET_USER" ||
+		die "Rust toolchain installation failed"
+	ui_step "building local packages from packages/"
+	ui_spin "building local packages from packages/" \
+		install_local_packages "$MOUNTPOINT" "$REPO_ROOT" "$TARGET_USER" ||
+		die "local package build failed"
+	ui_step "installing AUR packages"
+	ui_spin "installing AUR packages" \
+		install_aur_packages "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" "$TARGET_USER" ||
+		die "AUR package installation failed"
+	ui_step "installing dotfiles and the Firefox profile"
 	install_dotfiles "$MOUNTPOINT" "$REPO_ROOT" "$TARGET_USER"
+	disable_installer_sudo "$MOUNTPOINT"
 	configure_firefox "$MOUNTPOINT" "$TARGET_USER"
+	ui_step "enabling services"
 	enable_services "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT"
-	build_uki "$MOUNTPOINT"
+	ui_step "building the unified kernel image"
+	ui_spin "building the unified kernel image" build_uki "$MOUNTPOINT" ||
+		die "unified kernel image build failed"
+	ui_step "creating the UEFI boot entry"
 	create_boot_entry "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" "$DISK"
+	ui_step "verifying the installation"
+	verify_installation "$MOUNTPOINT" "$PROFILE"
 
-	printf '\nRestore an encrypted secrets archive now? Leave empty to skip.\n' >&2
-	local archive
-	printf 'Archive path: ' >&2
-	read -r archive || true
-	if [[ -n $archive ]]; then
-		"$SCRIPT_DIR/restore-secrets.sh" --root "$MOUNTPOINT" --user "$TARGET_USER" "$archive"
+	ui_step "restoring secrets"
+	local archives archive rc
+	archives=$(choose_archive) || true
+	if [[ -n $archives ]]; then
+		while IFS= read -r archive; do
+			[[ -n $archive ]] || continue
+			rc=0
+			"$SCRIPT_DIR/restore-secrets.sh" --root "$MOUNTPOINT" \
+				--user "$TARGET_USER" --kind auto "$archive" || rc=$?
+			case $rc in
+			0) ;;
+			3) warn "skipping machine archive for another host: $archive" ;;
+			4) warn "machine secrets restore failed; continuing: $archive" ;;
+			*) die "secrets restore failed: $archive" ;;
+			esac
+		done <<<"$archives"
 	fi
 
+	copy_install_log "$MOUNTPOINT"
 	run umount -R "$MOUNTPOINT"
 
+	ui_step "installation finished for $PROFILE"
 	log "installation finished for profile $PROFILE"
 	log "remove the installation media and reboot"
+	if tui_available; then
+		ui_phase "Installation finished for $PROFILE. Remove the media and reboot."
+	fi
 }
 
 main "$@"
