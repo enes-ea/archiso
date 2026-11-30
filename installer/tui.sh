@@ -27,7 +27,7 @@ tui_init() {
 	TUI_ENABLED=1
 	# 16-color palette and ASCII borders: readable on the linux console,
 	# over serial and through SSH. No Nerd Font glyphs.
-	export FZF_DEFAULT_OPTS='--height=100% --layout=reverse --info=inline --border=normal --pointer=> --marker=* --cycle --color=fg:white,bg:black,hl:cyan,fg+:white,bg+:blue,hl+:cyan,info:yellow,prompt:green,pointer:magenta,marker:green,spinner:magenta,header:yellow,border:blue'
+	export FZF_DEFAULT_OPTS='--height=100% --layout=reverse --info=inline --border=sharp --pointer=> --marker=* --cycle --color=fg:white,bg:black,hl:cyan,fg+:white,bg+:blue,hl+:cyan,info:yellow,prompt:green,pointer:magenta,marker:green,spinner:magenta,header:yellow,border:blue'
 	: >"$UI_LOG"
 }
 
