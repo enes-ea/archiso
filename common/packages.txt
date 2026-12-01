@@ -59,6 +59,8 @@ nwg-look
 # org.gnome.desktop.interface, which GTK4 and libadwaita read.
 dconf
 gsettings-desktop-schemas
+# Icon theme referenced by the GTK settings and qt6ct dotfiles.
+tela-circle-icon-theme-blue
 qt5-wayland
 qt6-wayland
 qt6ct
