@@ -109,6 +109,26 @@ verify_managed_config() {
 		die "dnscrypt-proxy rejected its configuration"
 }
 
+# Compile the system-wide dconf defaults so GTK4 and libadwaita applications
+# start in dark mode before the user's own dconf database exists. GTK3 already
+# honours gtk-application-prefer-dark-theme in the dotfiles settings.ini.
+compile_dconf_defaults() {
+	local mountpoint=$1
+
+	if [[ $DRY_RUN -eq 1 ]]; then
+		printf '[dry-run] dconf update in %s\n' "$mountpoint"
+		return 0
+	fi
+	[[ -f $mountpoint/etc/dconf/profile/user ]] ||
+		die "dconf profile missing: $mountpoint/etc/dconf/profile/user"
+	[[ -f $mountpoint/etc/dconf/db/local.d/00-dark-mode ]] ||
+		die "dconf dark-mode default missing"
+	run arch-chroot "$mountpoint" dconf update ||
+		die "dconf update failed"
+	[[ -s $mountpoint/etc/dconf/db/local ]] ||
+		die "dconf system database was not generated"
+}
+
 apply_configuration() {
 	local mountpoint=$1 profile=$2 repo_root=$3 disk=$4
 
@@ -116,6 +136,7 @@ apply_configuration() {
 	copy_tree "$repo_root/common/system/etc" "$mountpoint/etc"
 	copy_tree "$repo_root/$profile/profile/etc" "$mountpoint/etc"
 	copy_tree "$repo_root/$profile/system/etc" "$mountpoint/etc"
+	compile_dconf_defaults "$mountpoint"
 	verify_managed_config "$mountpoint"
 	secure_sudoers_dropins "$mountpoint"
 

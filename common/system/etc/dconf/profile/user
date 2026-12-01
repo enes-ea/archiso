@@ -1,0 +1,4 @@
+# dconf profile for interactive users: per-user settings override the
+# system-wide defaults compiled from /etc/dconf/db/local.d.
+user-db:user
+system-db:local

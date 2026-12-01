@@ -1,0 +1,7 @@
+# Prefer the dark appearance everywhere by default.
+#
+# GTK3 follows gtk-application-prefer-dark-theme in ~/.config/gtk-3.0/settings.ini.
+# GTK4 and libadwaita read color-scheme from org.gnome.desktop.interface, so this
+# system-wide default covers them without running gsettings for each user.
+[org/gnome/desktop/interface]
+color-scheme='prefer-dark'

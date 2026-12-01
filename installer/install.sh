@@ -601,6 +601,8 @@ verify_installation() {
 		die "verification: user missing in target: $TARGET_USER"
 	[[ -s "$mountpoint/etc/fstab" ]] || die "verification: /etc/fstab is missing"
 	[[ -s "$mountpoint/etc/hostname" ]] || die "verification: /etc/hostname is missing"
+	[[ -s "$mountpoint/etc/dconf/db/local" ]] ||
+		die "verification: dconf system database is missing"
 	if ! find "$mountpoint/boot/EFI/Linux" -type f -name '*.efi' -print -quit 2>/dev/null |
 		grep -q .; then
 		die "verification: no unified kernel image in /boot/EFI/Linux"

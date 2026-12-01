@@ -54,6 +54,11 @@ swayidle
 polkit-gnome
 libnotify
 nwg-look
+# System-wide dark mode default. dconf compiles the keyfiles in
+# /etc/dconf/db/local.d and gsettings-desktop-schemas provides
+# org.gnome.desktop.interface, which GTK4 and libadwaita read.
+dconf
+gsettings-desktop-schemas
 qt5-wayland
 qt6-wayland
 qt6ct
