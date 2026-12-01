@@ -14,3 +14,14 @@
 # Examples:
 # example.com
 # ads.example.net
+
+youtube.com
+www.youtube.com
+m.youtube.com
+music.youtube.com
+youtu.be
+www.youtube-nocookie.com
+i.ytimg.com
+
+kick.com
+www.kick.com

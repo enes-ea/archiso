@@ -1,8 +1,15 @@
 # dnscrypt-proxy blocked_names patterns. Glob syntax; no leading dot.
-# Site-level blocks only: YouTube video CDNs (googlevideo, ytimg) stay open so
-# embeds and thumbnails keep working.
+# YouTube and Kick are blocked site-wide, including their media CDNs, so
+# embedded players cannot pull video from another page. A leading "*." does
+# not match the apex name, so both forms are listed.
 
-*.kick.com
+youtube.com
 *.youtube.com
 youtu.be
 *.youtube-nocookie.com
+*.googlevideo.com
+*.ytimg.com
+*.youtubei.googleapis.com
+
+kick.com
+*.kick.com
