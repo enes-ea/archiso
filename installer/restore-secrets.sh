@@ -135,11 +135,40 @@ trap cleanup EXIT
 
 readonly plain="$workdir/archive.tar.gz"
 
-gpg_args=(--decrypt --no-symkey-cache --output "$plain")
-if [[ -n ${PASSPHRASE_FILE:-} ]]; then
-	[[ -r $PASSPHRASE_FILE ]] || die "cannot read PASSPHRASE_FILE"
-	gpg_args+=(--batch --pinentry-mode loopback --passphrase-file "$PASSPHRASE_FILE")
-fi
+# Ask for the passphrase ourselves instead of letting gpg spawn pinentry.
+# pinentry-curses on the live console drops characters while its dialog
+# redraws, which made long passphrases fail. --pinentry-mode loopback with a
+# passphrase on stdin never touches a pinentry UI.
+decrypt_archive() {
+	local attempt rc passphrase
+
+	if [[ -n ${PASSPHRASE_FILE:-} ]]; then
+		[[ -r $PASSPHRASE_FILE ]] || die "cannot read PASSPHRASE_FILE"
+		gpg --decrypt --batch --pinentry-mode loopback \
+			--passphrase-file "$PASSPHRASE_FILE" --no-symkey-cache \
+			--output "$plain" "$ARCHIVE"
+		return
+	fi
+
+	[[ -t 0 ]] || die "no terminal available for the passphrase prompt"
+	for attempt in 1 2 3; do
+		rm -f -- "$plain"
+		read -r -s -p "$PROG: passphrase for ${ARCHIVE##*/}: " passphrase || {
+			printf '\n' >&2
+			die "no passphrase entered"
+		}
+		printf '\n' >&2
+		passphrase=${passphrase%$'\r'}
+		rc=0
+		printf '%s' "$passphrase" |
+			gpg --decrypt --batch --pinentry-mode loopback --passphrase-fd 0 \
+				--no-symkey-cache --output "$plain" "$ARCHIVE" || rc=$?
+		passphrase=
+		((rc == 0)) && return 0
+		((attempt < 3)) && info "decryption failed, attempt $attempt of 3"
+	done
+	return 1
+}
 
 if [[ -f "$ARCHIVE.sha256" ]]; then
 	info "verifying archive checksum"
@@ -149,7 +178,7 @@ if [[ -f "$ARCHIVE.sha256" ]]; then
 fi
 
 info "decrypting archive"
-gpg "${gpg_args[@]}" "$ARCHIVE" || die "decryption failed"
+decrypt_archive || die "decryption failed"
 [[ -f $plain ]] || die "decrypted archive is missing"
 
 tar --list --gzip --file "$plain" >"$workdir/list" || die "cannot list archive"
