@@ -691,8 +691,10 @@ main() {
 	ui_run_progress "installing repository packages" \
 		install_repository_packages "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" ||
 		die "package installation failed"
-	[[ -x "$MOUNTPOINT/usr/bin/pacman" ]] ||
-		die "package installation did not populate the target (pacman missing)"
+	if [[ $DRY_RUN -eq 0 ]]; then
+		[[ -x "$MOUNTPOINT/usr/bin/pacman" ]] ||
+			die "package installation did not populate the target (pacman missing)"
+	fi
 	ui_step "applying system configuration"
 	ui_spin "applying system configuration" \
 		apply_configuration "$MOUNTPOINT" "$PROFILE" "$REPO_ROOT" "$DISK" ||

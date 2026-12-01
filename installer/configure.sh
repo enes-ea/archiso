@@ -87,6 +87,28 @@ apply_blocked_hosts() {
 	[[ $count -eq 0 ]] || log "blocked $count host(s) in /etc/hosts"
 }
 
+# Catch a target that kept the packaged example config instead of the managed
+# one. That silently leaves dnscrypt-proxy without a pinned server, wildcard
+# blocks or the local listener.
+verify_managed_config() {
+	local mountpoint=$1
+	local conf=$mountpoint/etc/dnscrypt-proxy/dnscrypt-proxy.toml
+
+	if [[ $DRY_RUN -eq 1 ]]; then
+		printf '[dry-run] verify %s is the managed dnscrypt-proxy config\n' "$conf"
+		return 0
+	fi
+	[[ -f $conf ]] || die "dnscrypt-proxy config was not copied to $conf"
+	if grep -q 'This is an example configuration file' "$conf"; then
+		die "dnscrypt-proxy still has the packaged example config: $conf"
+	fi
+	grep -q '^server_names' "$conf" ||
+		die "dnscrypt-proxy has no pinned server in $conf"
+	arch-chroot "$mountpoint" dnscrypt-proxy -check \
+		-config /etc/dnscrypt-proxy/dnscrypt-proxy.toml ||
+		die "dnscrypt-proxy rejected its configuration"
+}
+
 apply_configuration() {
 	local mountpoint=$1 profile=$2 repo_root=$3 disk=$4
 
@@ -94,6 +116,7 @@ apply_configuration() {
 	copy_tree "$repo_root/common/system/etc" "$mountpoint/etc"
 	copy_tree "$repo_root/$profile/profile/etc" "$mountpoint/etc"
 	copy_tree "$repo_root/$profile/system/etc" "$mountpoint/etc"
+	verify_managed_config "$mountpoint"
 	secure_sudoers_dropins "$mountpoint"
 
 	local root_uuid
