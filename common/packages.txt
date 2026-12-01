@@ -61,6 +61,8 @@ dconf
 gsettings-desktop-schemas
 # Icon theme referenced by the GTK settings and qt6ct dotfiles.
 tela-circle-icon-theme-blue
+# Boot splash. The bgrt theme reuses the firmware logo.
+plymouth
 qt5-wayland
 qt6-wayland
 qt6ct

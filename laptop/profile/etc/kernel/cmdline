@@ -1,1 +1,1 @@
-root=UUID=@ROOT_UUID@ rw quiet loglevel=3 nowatchdog threadirqs transparent_hugepage=madvise
+root=UUID=@ROOT_UUID@ rw quiet splash loglevel=3 systemd.show_status=0 vt.global_cursor_default=0 logo.nologo nowatchdog threadirqs transparent_hugepage=madvise
