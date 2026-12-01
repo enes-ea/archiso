@@ -67,8 +67,10 @@ Keep hardware-specific packages and settings in their respective profiles.
   Realtek RTL8125 NIC. The desktop does not use Wi-Fi.
 - Laptop uses NetworkManager.
 - No `iwd`, Bluetooth manager or other network manager is installed.
-- DNS goes through `dnscrypt-proxy` to Quad9 over DoH on `127.0.0.1`; Quad9
-  filtered blocks malware, and site-level rules block selected domains.
+- DNS goes through `dnscrypt-proxy` to Cloudflare over DoH on `127.0.0.1`. One
+  server is pinned so startup does not probe the public list, and site-level
+  rules block selected domains.
+- IPv6 is disabled on every interface except loopback (`::1` stays).
 - An nftables host firewall on both profiles denies unsolicited input and keeps
   forward/output open for libvirt NAT and Tailscale.
 - Tailscale and openconnect with `vpn-slice` are installed on the target; the

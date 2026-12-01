@@ -1,10 +1,12 @@
-# Quad9 over DoH. The system resolver points at 127.0.0.1:53.
+# Cloudflare over DoH. The system resolver points at 127.0.0.1:53.
 #
-# Quad9 filtered (malware) DoH endpoints. The service runs as a DynamicUser, so
-# only paths that systemd makes writable for it are used below.
+# One pinned server keeps startup fast and answers deterministic; without
+# server_names dnscrypt-proxy probes the whole public list before listening.
+# The service runs as a DynamicUser, so only paths that systemd makes writable
+# for it are used below.
 
 listen_addresses = ['127.0.0.1:53']
-server_names = ['quad9-doh-ip4-port443-filter-pri']
+server_names = ['cloudflare']
 
 ipv4_servers = true
 ipv6_servers = false
@@ -18,7 +20,7 @@ netprobe_timeout = 60
 ignore_system_dns = true
 
 # Plain DNS only to resolve the DoH endpoint names, then DoH for everything.
-bootstrap_resolvers = ['9.9.9.9:53', '149.112.112.112:53']
+bootstrap_resolvers = ['1.1.1.1:53', '9.9.9.9:53']
 
 cache = true
 cache_size = 4096
