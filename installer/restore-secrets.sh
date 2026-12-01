@@ -22,9 +22,12 @@ umask 077
 # shellcheck disable=SC2154 # rc is assigned inside the trap.
 trap 'rc=$?; if [[ ${RESTORE_KIND:-} == machine ]]; then exit 4; fi; exit "$rc"' ERR
 
-if [[ -z ${GPG_TTY:-} && -t 0 ]]; then
-	GPG_TTY=$(tty)
-	export GPG_TTY
+if [[ -z ${GPG_TTY:-} ]]; then
+	# The installer may run with stdin redirected, so ask the controlling
+	# terminal directly instead of testing fd 0.
+	if GPG_TTY=$(tty </dev/tty 2>/dev/null) && [[ -n $GPG_TTY ]]; then
+		export GPG_TTY
+	fi
 fi
 
 readonly PROG=${0##*/}
@@ -140,7 +143,7 @@ readonly plain="$workdir/archive.tar.gz"
 # redraws, which made long passphrases fail. --pinentry-mode loopback with a
 # passphrase on stdin never touches a pinentry UI.
 decrypt_archive() {
-	local attempt rc passphrase
+	local attempt rc passphrase tty=/dev/tty
 
 	if [[ -n ${PASSPHRASE_FILE:-} ]]; then
 		[[ -r $PASSPHRASE_FILE ]] || die "cannot read PASSPHRASE_FILE"
@@ -150,14 +153,22 @@ decrypt_archive() {
 		return
 	fi
 
-	[[ -t 0 ]] || die "no terminal available for the passphrase prompt"
+	# stdin is often a pipe or the installer's own prompt by the time this
+	# runs. Read from the controlling terminal so the passphrase is captured
+	# in full; fall back to gpg's pinentry when there is no terminal at all.
+	if [[ ! -r $tty || ! -w $tty ]]; then
+		gpg --decrypt --no-symkey-cache --output "$plain" "$ARCHIVE"
+		return
+	fi
+
 	for attempt in 1 2 3; do
 		rm -f -- "$plain"
-		read -r -s -p "$PROG: passphrase for ${ARCHIVE##*/}: " passphrase || {
-			printf '\n' >&2
+		printf '%s: passphrase for %s: ' "$PROG" "${ARCHIVE##*/}" >"$tty"
+		IFS= read -r -s passphrase <"$tty" || {
+			printf '\n' >"$tty"
 			die "no passphrase entered"
 		}
-		printf '\n' >&2
+		printf '\n' >"$tty"
 		passphrase=${passphrase%$'\r'}
 		rc=0
 		printf '%s' "$passphrase" |
