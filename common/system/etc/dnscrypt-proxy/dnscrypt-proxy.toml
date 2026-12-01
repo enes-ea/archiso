@@ -1,12 +1,16 @@
-# Cloudflare over DoH. The system resolver points at 127.0.0.1:53.
+# Quad9 over DoH, with Cloudflare as the fallback. The system resolver points
+# at 127.0.0.1:53.
 #
-# One pinned server keeps startup fast and answers deterministic; without
-# server_names dnscrypt-proxy probes the whole public list before listening.
+# Pinning an explicit server list keeps startup fast and answers deterministic;
+# without server_names dnscrypt-proxy probes the whole public list before
+# listening. Load balancing picks the fastest measured server, so Quad9 is used
+# while it is quicker and Cloudflare takes over if Quad9 slows or fails.
 # The service runs as a DynamicUser, so only paths that systemd makes writable
 # for it are used below.
 
 listen_addresses = ['127.0.0.1:53']
-server_names = ['cloudflare']
+server_names = ['quad9-doh-ip4-port443-filter-pri', 'cloudflare']
+lb_strategy = 'first'
 
 ipv4_servers = true
 ipv6_servers = false
