@@ -2,7 +2,7 @@
 # Fork of mangobar that shows the bar only while the modifier is held.
 # Pinned to feat/show-on-mod.
 pkgname=mangobar-enes-git
-pkgver=r96.6360b0a
+pkgver=r102.98a5e2a
 pkgrel=1
 pkgdesc="A simple bar for mango (enes-ea fork, show on modifier)"
 url="https://github.com/enes-ea/mangobar"
@@ -29,7 +29,7 @@ makedepends=(
 provides=('mangobar')
 conflicts=('mangobar' 'mangobar-git')
 options=('!strip' '!lto')
-source=("$pkgname::git+https://github.com/enes-ea/mangobar.git#commit=6360b0ad102d5dda5f5fe5e4445e5bfe232f2191")
+source=("$pkgname::git+https://github.com/enes-ea/mangobar.git#commit=98a5e2af6054748264835314f27c8479ad355853")
 md5sums=('SKIP')
 
 pkgver() {

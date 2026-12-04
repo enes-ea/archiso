@@ -1,7 +1,7 @@
 # Maintainer: enes <enes@localhost>
 # Fork of mangowm with IPC modifier state. Pinned to feat/ipc-modifiers.
 pkgname=mangowm-enes-git
-pkgver=r2410.75e6433e
+pkgver=r2428.fab88367
 pkgrel=1
 pkgdesc="Wayland compositor with smooth animation (enes-ea fork, IPC modifiers)"
 url="https://github.com/enes-ea/mango"
@@ -11,7 +11,7 @@ depends=('glibc' 'wayland-protocols' 'pango' 'wayland' 'libinput' 'libdrm' 'pixm
 provides=('wayland-compositor' 'mangowc' 'mangowm')
 conflicts=('mangowm' 'mangowc' 'mangowm-git')
 makedepends=('git' 'meson' 'ninja' 'wayland-protocols')
-source=("$pkgname::git+https://github.com/enes-ea/mango.git#commit=75e6433eb936578dcf30dd0b7b91b594e04877d3")
+source=("$pkgname::git+https://github.com/enes-ea/mango.git#commit=fab88367ce10708d2f110d99f7060a8d630cf38a")
 sha256sums=('SKIP')
 
 pkgver() {

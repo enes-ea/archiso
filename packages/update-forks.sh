@@ -43,8 +43,8 @@ command -v git >/dev/null || die "git is required"
 # name, checkout, branch, pkgbuild directory
 readonly -a NAMES=(mango mangobar)
 readonly -a SOURCES=(
-	"${MANGO_SRC:-$HOME/Code/Fun/mango_enes/mango}"
-	"${MANGOBAR_SRC:-$HOME/Code/Fun/mango_enes/mangobar}"
+	"${MANGO_SRC:-$HOME/Code/Fun/mango}"
+	"${MANGOBAR_SRC:-$HOME/Code/Fun/mangobar}"
 )
 readonly -a BRANCHES=(main main)
 readonly -a PKGDIRS=(packages/mangowm-git packages/mangobar-git)
