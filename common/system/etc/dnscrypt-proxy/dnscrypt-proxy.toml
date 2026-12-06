@@ -1,22 +1,24 @@
-# Quad9 over DoH, with Cloudflare as the fallback. The system resolver points
-# at 127.0.0.1:53.
+# Cloudflare over DoH, with non-filtering Quad9 as the fallback. The system
+# resolver points at 127.0.0.1:53.
 #
 # Pinning an explicit server list keeps startup fast and answers deterministic;
 # without server_names dnscrypt-proxy probes the whole public list before
-# listening. Load balancing picks the fastest measured server, so Quad9 is used
-# while it is quicker and Cloudflare takes over if Quad9 slows or fails.
+# listening. The initial latency measurement picks the fastest server, so
+# Cloudflare is used while Quad9 remains available as a fallback. Continuous
+# re-estimation is disabled because it mis-measures Cloudflare's DoH endpoint.
 # The service runs as a DynamicUser, so only paths that systemd makes writable
 # for it are used below.
 
 listen_addresses = ['127.0.0.1:53']
-server_names = ['quad9-doh-ip4-port443-filter-pri', 'cloudflare']
+server_names = ['cloudflare', 'quad9-doh-ip4-port443-nofilter-pri']
 lb_strategy = 'first'
+lb_estimator = false
 
 ipv4_servers = true
 ipv6_servers = false
 require_dnssec = true
 require_nolog = false
-require_nofilter = false
+require_nofilter = true
 
 timeout = 5000
 keepalive = 30
@@ -45,8 +47,3 @@ cache_file = '/var/cache/dnscrypt-proxy/public-resolvers.md'
 minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
 refresh_delay = 73
 prefix = ''
-
-[blocked_names]
-blocked_names_file = '/etc/dnscrypt-proxy/blocked-names.txt'
-log_file = '/var/log/dnscrypt-proxy/blocked-names.log'
-log_format = 'tsv'

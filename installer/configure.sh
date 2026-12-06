@@ -56,40 +56,9 @@ add_tmpfs_tmp() {
 	cat "$spec" >>"$mountpoint/etc/fstab"
 }
 
-# Append common/blocked-hosts.txt entries to the target /etc/hosts. This is a
-# name-level block: it stops A/AAAA resolution for the domain, but not DoH or
-# direct IP access. See the manifest comments for the caveats.
-apply_blocked_hosts() {
-	local mountpoint=$1 repo_root=$2
-	local manifest="$repo_root/common/blocked-hosts.txt"
-	[[ -f $manifest ]] || return 0
-
-	local domain count=0
-	while read -r domain _; do
-		[[ -n $domain ]] || continue
-		[[ $domain =~ ^[A-Za-z0-9._-]+$ ]] || {
-			warn "skipping invalid blocked host: $domain"
-			continue
-		}
-		count=$((count + 1))
-		if [[ $DRY_RUN -eq 1 ]]; then
-			printf '[dry-run] block %s in %s/etc/hosts\n' "$domain" "$mountpoint"
-			continue
-		fi
-		[[ -f $mountpoint/etc/hosts ]] ||
-			printf '127.0.0.1 localhost\n::1 localhost\n' >"$mountpoint/etc/hosts"
-		grep -qxF "0.0.0.0 $domain" "$mountpoint/etc/hosts" ||
-			printf '0.0.0.0 %s\n' "$domain" >>"$mountpoint/etc/hosts"
-		grep -qxF ":: $domain" "$mountpoint/etc/hosts" ||
-			printf ':: %s\n' "$domain" >>"$mountpoint/etc/hosts"
-	done < <(awk '!/^[[:space:]]*#/ && NF { print $1 }' "$manifest")
-
-	[[ $count -eq 0 ]] || log "blocked $count host(s) in /etc/hosts"
-}
-
 # Catch a target that kept the packaged example config instead of the managed
-# one. That silently leaves dnscrypt-proxy without a pinned server, wildcard
-# blocks or the local listener.
+# one. That silently leaves dnscrypt-proxy without a pinned server or the local
+# listener.
 verify_managed_config() {
 	local mountpoint=$1
 	local conf=$mountpoint/etc/dnscrypt-proxy/dnscrypt-proxy.toml
@@ -176,8 +145,6 @@ apply_configuration() {
 		set_root_noatime "$mountpoint/etc/fstab"
 		add_tmpfs_tmp "$mountpoint" "$profile" "$repo_root"
 	fi
-
-	apply_blocked_hosts "$mountpoint" "$repo_root"
 }
 
 create_user() {

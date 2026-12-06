@@ -29,11 +29,11 @@ All milestones are complete.
 
 The installer runs a small fzf/gum UI, ranks the Arch and CachyOS mirrors once
 inside the live environment and copies the ranked lists to the target. DNS goes
-through `dnscrypt-proxy` to Quad9 over DoH with Cloudflare as the fallback,
-with site-level block rules; an
-nftables host firewall and the Tailscale and openconnect/vpn-slice packages are
-installed on both profiles. Helium is the default browser, with hardened
-Chromium policies, local-DNS settings and web MIME handlers set at install.
+through `dnscrypt-proxy` to Cloudflare over DoH with non-filtering Quad9 as the
+fallback; an nftables host firewall and the Tailscale and openconnect/vpn-slice
+packages are installed on both profiles. Helium is the default browser, with
+hardened Chromium policies, local-DNS settings and web MIME handlers set at
+install.
 
 ## Layout
 
@@ -77,10 +77,9 @@ Secrets are split into a portable `base` archive (GPG, gopass, gh) and a
 host-specific `machine` archive (`~/.ssh`, Tailscale state). The installer can
 pick both in one step, and refuses machine archives from another hostname.
 
-DNS blocking lives in `common/system/etc/dnscrypt-proxy/blocked-names.txt`.
-`common/blocked-hosts.txt` remains for exact `/etc/hosts` blocks and is empty by
-default. Both are name-level only: browser DoH, a VPN, or direct IP access
-bypasses them.
+DNS is provided by `dnscrypt-proxy` over DoH using Cloudflare with non-filtering
+Quad9 as the fallback. Both resolvers are non-filtering, and no site-level DNS
+blocking is configured.
 
 Never commit secrets or generated ISO files.
 
