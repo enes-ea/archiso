@@ -3,3 +3,9 @@ Name=en*
 
 [Network]
 DHCP=yes
+
+[DHCPv4]
+UseDNS=no
+
+[IPv6AcceptRA]
+UseDNS=no

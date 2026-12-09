@@ -1,16 +1,15 @@
-# Cloudflare over DoH, with non-filtering Quad9 as the fallback. The system
-# resolver points at 127.0.0.1:53.
+# Cloudflare over DoH. A single resolver keeps all DNS on Cloudflare; a
+# fallback is intentionally omitted because dnscrypt's periodic latency check
+# can switch to it and bypass the intended resolver.
 #
 # Pinning an explicit server list keeps startup fast and answers deterministic;
 # without server_names dnscrypt-proxy probes the whole public list before
-# listening. The initial latency measurement picks the fastest server, so
-# Cloudflare is used while Quad9 remains available as a fallback. Continuous
-# re-estimation is disabled because it mis-measures Cloudflare's DoH endpoint.
-# The service runs as a DynamicUser, so only paths that systemd makes writable
-# for it are used below.
+# listening. Continuous re-estimation is disabled because it mis-measures
+# Cloudflare's DoH endpoint. The service runs as a DynamicUser, so only paths
+# that systemd makes writable for it are used below.
 
 listen_addresses = ['127.0.0.1:53']
-server_names = ['cloudflare', 'quad9-doh-ip4-port443-nofilter-pri']
+server_names = ['cloudflare']
 lb_strategy = 'first'
 lb_estimator = false
 
