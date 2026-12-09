@@ -1,17 +1,17 @@
 # Maintainer: enes <enes@localhost>
-# Fork of mangowm with IPC modifier state. Pinned to feat/ipc-modifiers.
+# Fork of mangowm with IPC modifier state and fake-fullscreen-request.
 pkgname=mangowm-enes-git
-pkgver=r2428.fab88367
+pkgver=r2452.9ed858fb
 pkgrel=1
 pkgdesc="Wayland compositor with smooth animation (enes-ea fork, IPC modifiers)"
 url="https://github.com/enes-ea/mango"
-arch=("x86_64" "aarch64")
+arch=("x86_64")
 license=("GPL-3.0-or-later")
-depends=('glibc' 'wayland-protocols' 'pango' 'wayland' 'libinput' 'libdrm' 'pixman' 'libdisplay-info' 'libliftoff' 'seatd' 'xorg-xwayland' 'libxcb' 'libxkbcommon' 'pcre2' 'libwlroots-0.20.so' 'scenefx0.5' 'cjson')
+depends=('glibc' 'pango' 'wayland' 'libinput' 'libdrm' 'pixman' 'libdisplay-info' 'libliftoff' 'seatd' 'libxkbcommon' 'pcre2' 'libwlroots-0.20.so' 'scenefx0.5' 'cjson')
 provides=('wayland-compositor' 'mangowc' 'mangowm')
 conflicts=('mangowm' 'mangowc' 'mangowm-git')
 makedepends=('git' 'meson' 'ninja' 'wayland-protocols')
-source=("$pkgname::git+https://github.com/enes-ea/mango.git#commit=fab88367ce10708d2f110d99f7060a8d630cf38a")
+source=("$pkgname::git+https://github.com/enes-ea/mango.git#commit=9ed858fbc0005ca678d7dc1fdf5ed817a986d6ca")
 sha256sums=('SKIP')
 
 pkgver() {
@@ -21,7 +21,7 @@ pkgver() {
 
 build() {
 	cd "$pkgname"
-	arch-meson . build --prefix /usr
+	arch-meson . build --prefix /usr -Dxwayland=disabled
 	ninja -C build
 }
 

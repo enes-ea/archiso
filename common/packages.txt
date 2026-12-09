@@ -155,7 +155,6 @@ man-db
 man-pages
 fastfetch
 btop
-xorg-xlsclients
 
 # Development environments
 # qmk is not installed: the CLI and its toolchains are pulled in on demand
